@@ -473,6 +473,10 @@ final class MomentController {
             }
             final MomentTaskSurfaceState state = getOrCreateStateLocked(task);
             updateAspectRatioLocked(task, state);
+            if (state.isMomentCompact() && state.getCompactStashedSide() != 0
+                    && !state.isCompactDragging()) {
+                constrainMomentCompactPositionLocked(task, state);
+            }
             constrainMomentPositionLocked(task, state);
             final boolean visibilityChanged = state.ensureForceTranslucent();
             final ActivityRecord topActivity = task.topRunningActivity();
@@ -564,6 +568,13 @@ final class MomentController {
             if (state != null && task.getWindowingMode() == WINDOWING_MODE_MOMENT) {
                 state.beginInteraction();
             }
+        }
+    }
+
+    Rect getMomentDisplayBounds(Task task) {
+        synchronized (mService.mGlobalLock) {
+            final DisplayContent display = task.getDisplayContent();
+            return display != null ? new Rect(display.getBounds()) : new Rect(task.getBounds());
         }
     }
 
@@ -755,6 +766,7 @@ final class MomentController {
             final MomentTaskSurfaceState state = getOrCreateStateLocked(task);
             if (state.isMomentCompact()) {
                 state.setCompactStashedSide(side);
+                applyMomentStateLocked(task, state, false /* allowSurfaceHandle */);
             }
         }
     }
@@ -794,6 +806,7 @@ final class MomentController {
             }
             state.setCompactDragTransform(state.getCompactScale(),
                     state.getSurfaceBounds().centerX(), state.getSurfaceBounds().centerY());
+            state.finishInteraction();
             constrainMomentCompactPositionLocked(task, state);
             applyMomentStateLocked(task, state, false /* allowSurfaceHandle */);
         }
@@ -1039,8 +1052,14 @@ final class MomentController {
         getMomentCompactMovementBoundsLocked(task, state, movementBounds);
         final int currentCenterX = state.getCenterX();
         final int currentCenterY = state.getCenterY();
-        final int constrainedCenterX = Math.round(clampToRange(
-                currentCenterX, movementBounds.left, movementBounds.right));
+        final int side = state.getCompactStashedSide();
+        final DisplayContent displayContent = task.getDisplayContent();
+        final Rect display = displayContent != null ? displayContent.getBounds() : task.getBounds();
+        final int halfWidth = (state.getSurfaceBounds().width() + 1) / 2;
+        final int margin = Math.round(5 * getDensityLocked(task));
+        final int constrainedCenterX = side < 0 ? display.left - halfWidth - margin
+                : side > 0 ? display.right + halfWidth + margin
+                : Math.round(clampToRange(currentCenterX, movementBounds.left, movementBounds.right));
         final int constrainedCenterY = Math.round(clampToRange(
                 currentCenterY, movementBounds.top, movementBounds.bottom));
         if (constrainedCenterX != currentCenterX || constrainedCenterY != currentCenterY) {
@@ -1513,6 +1532,16 @@ final class MomentController {
         }
         final MomentHandleWindow handleWindow = mHandleWindows.remove(task.mTaskId);
         if (handleWindow != null) {
+            final MomentTaskSurfaceState state = getStateLocked(task);
+            if (state != null) {
+                final boolean dragging = state.isCompactDragging();
+                state.finishInteraction();
+                state.setResizing(false);
+                if (dragging && state.isMomentCompact()) {
+                    constrainMomentCompactPositionLocked(task, state);
+                }
+                scheduleMomentSurfaceUpdateLocked(task);
+            }
             handleWindow.destroy();
         }
     }

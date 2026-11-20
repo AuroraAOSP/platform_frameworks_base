@@ -27,6 +27,9 @@ import static com.android.server.wm.MomentGeometry.HANDLE_MENU_WIDTH_DP;
 
 import android.app.ActivityThread;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
@@ -57,7 +60,8 @@ final class MomentHandleWindow {
     private static final float COMPACT_MAGNET_MAX_X_VELOCITY = 2000f;
     private static final float COMPACT_FLING_UNSTUCK_MIN_VELOCITY = 4000f;
     private static final float COMPACT_STASH_VELOCITY_THRESHOLD = 18000f;
-    private static final int COMPACT_STASH_OFFSET_DP = 32;
+    private static final int STASH_TOUCH_WIDTH_DP = 24;
+    private static final int STASH_TOUCH_HEIGHT_DP = 80;
     private static final float COMPACT_MAGNET_STIFFNESS = MomentMotion.DEFAULT_SPATIAL.stiffness;
     private static final float COMPACT_CATCH_UP_STIFFNESS = 5000f;
     private static final float COMPACT_NO_BOUNCE = SpringForce.DAMPING_RATIO_NO_BOUNCY;
@@ -110,12 +114,6 @@ final class MomentHandleWindow {
         final Rect bounds = new Rect(momentBounds);
         mHandler.post(() -> {
             if (mDestroyed) {
-                return;
-            }
-            if (mAdded && mView != null && bounds.equals(mView.getMomentBounds())
-                    && compact == mView.isCompact()
-                    && interactionBlocked == mView.isInteractionBlocked()) {
-                updateSurfaceLayer();
                 return;
             }
             if (mView == null) {
@@ -218,6 +216,18 @@ final class MomentHandleWindow {
     }
 
     private void updateWindowLayout(Rect momentBounds) {
+        final Rect stash = getStashHandleBounds(momentBounds);
+        if (!stash.isEmpty()) {
+            mLayoutParams.x = stash.left;
+            mLayoutParams.y = stash.top;
+            mLayoutParams.width = stash.width();
+            mLayoutParams.height = stash.height();
+            if (mView != null) mView.setTaskOffsetX(0);
+            synchronized (mLastWindowBounds) {
+                mLastWindowBounds.set(stash);
+            }
+            return;
+        }
         final int touchHeight = dpToPx(HANDLE_TOUCH_HEIGHT_DP);
         final int cornerInset = dpToPx(CORNER_TOUCH_SIZE_DP) / 2;
         final int topInset = dpToPx(HANDLE_MENU_TOP_INSET_DP);
@@ -241,6 +251,22 @@ final class MomentHandleWindow {
         }
     }
 
+    private Rect getStashHandleBounds(Rect bounds) {
+        if (!mController.isMomentCompact(mTask)) return new Rect();
+        final Rect display = mController.getMomentDisplayBounds(mTask);
+        // Derive presentation from actual geometry, not an animation-end callback. This also
+        // remains correct when the interaction window is recreated.
+        final boolean left = bounds.right <= display.left;
+        final boolean right = bounds.left >= display.right;
+        if (!left && !right) return new Rect();
+        final int touchWidth = dpToPx(STASH_TOUCH_WIDTH_DP);
+        final int height = dpToPx(STASH_TOUCH_HEIGHT_DP);
+        final Rect movement = mController.getMomentCompactMovementBounds(mTask);
+        final int cy = Math.max(movement.top, Math.min(movement.bottom, bounds.centerY()));
+        final int x = left ? display.left : display.right - touchWidth;
+        return new Rect(x, cy - height / 2, x + touchWidth, cy + height / 2);
+    }
+
     private WindowManager getWindowManager() {
         if (mWindowManager == null) {
             mWindowManager = mContext.getSystemService(WindowManager.class);
@@ -259,6 +285,10 @@ final class MomentHandleWindow {
         private final Rect mTmpLocalTaskBounds = new Rect();
         private final Rect mTmpTopHandleBounds = new Rect();
         private final RectF mTmpHandleBounds = new RectF();
+        private final Paint mStashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private com.android.internal.dynamicanimation.animation.SpringAnimation mStashAnimator;
+        private boolean mStashVisible;
+        private float mStashAlpha;
         private final int mTouchSlop;
         private final int mDoubleTapSlopSquared;
         private final int mMaximumFlingVelocity;
@@ -352,6 +382,7 @@ final class MomentHandleWindow {
             cancelNonCompactGesture();
             abortCompactInteraction();
             mHandleMenu.destroy();
+            if (mStashAnimator != null) mStashAnimator.cancel();
             getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
             super.onDetachedFromWindow();
         }
@@ -384,6 +415,19 @@ final class MomentHandleWindow {
             mMomentBounds.set(bounds);
             mCompact = compact;
             mInteractionBlocked = interactionBlocked;
+            mCompactStashedSide = mController.getMomentCompactStashedSide(mTask);
+            final boolean stashVisible = !getStashHandleBounds(bounds).isEmpty();
+            if (stashVisible != mStashVisible) {
+                mStashVisible = stashVisible;
+                if (mStashAnimator != null) mStashAnimator.cancel();
+                mStashAnimator = MomentMotion.spring(mStashAlpha, stashVisible ? 1 : 0, 0,
+                        MomentMotion.DEFAULT_EFFECTS, .001f);
+                mStashAnimator.addUpdateListener((animation, value, velocity) -> {
+                    mStashAlpha = MomentMotion.clamp(value);
+                    invalidate();
+                });
+                mStashAnimator.start();
+            }
             updateTopHandleSurface();
             requestLayout();
             invalidate();
@@ -635,6 +679,10 @@ final class MomentHandleWindow {
             final int taskRight = taskLeft + mMomentBounds.width();
             final int taskBottom = taskTop + mMomentBounds.height();
             if (mCompact || mInteractionBlocked) {
+                if (!getStashHandleBounds(mMomentBounds).isEmpty()) {
+                    region.set(0, 0, getWidth(), getHeight());
+                    return;
+                }
                 region.set(taskLeft, taskTop, taskRight, taskBottom);
                 return;
             }
@@ -695,6 +743,29 @@ final class MomentHandleWindow {
         @Override
         protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
             mHandleMenu.layout(getTaskLeft(), getTaskTop(), mMomentBounds.width());
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (!getStashHandleBounds(mMomentBounds).isEmpty()) {
+                // A separate edge affordance, using Moment's existing motion/state.
+                // A broad transparent touch target surrounds the thin, rounded visible bar.
+                final float density = getResources().getDisplayMetrics().density;
+                final float halfWidth = 1.5f * density;
+                final float halfHeight = 24f * density;
+                final float cx = getWidth() / 2f;
+                final float cy = getHeight() / 2f;
+                mStashPaint.setColor(0x66000000);
+                mStashPaint.setAlpha(Math.round(102 * mStashAlpha));
+                canvas.drawRoundRect(cx - halfWidth - density, cy - halfHeight - density,
+                        cx + halfWidth + density, cy + halfHeight + density,
+                        3 * density, 3 * density, mStashPaint);
+                mStashPaint.setColor(Color.WHITE);
+                mStashPaint.setAlpha(Math.round(255 * mStashAlpha));
+                canvas.drawRoundRect(cx - halfWidth, cy - halfHeight,
+                        cx + halfWidth, cy + halfHeight, halfWidth, halfWidth, mStashPaint);
+            }
+            super.dispatchDraw(canvas);
         }
 
         private void getCurrentTopHandleBounds(Rect outBounds,
@@ -935,9 +1006,10 @@ final class MomentHandleWindow {
                 velocityX = mCompactMotion.getCenterX() < movementBounds.exactCenterX()
                         ? -0.001f : 0.001f;
             }
-            final int stashOffset = dpToPx(COMPACT_STASH_OFFSET_DP);
-            final float leftStashX = movementBounds.left - compactWidth + stashOffset;
-            final float rightStashX = movementBounds.right + compactWidth - stashOffset;
+            final Rect display = mController.getMomentDisplayBounds(mTask);
+            final float leftStashX = display.left - compactWidth / 2f - dpToPx(5);
+            final float rightStashX = display.right
+                    + compactWidth / 2f + dpToPx(5);
             final int targetStashedSide;
             if (stashLeft) {
                 targetStashedSide = -1;
@@ -1022,7 +1094,7 @@ final class MomentHandleWindow {
         }
 
         private void applyCompactMotion(float centerX, float centerY, float magnetProgress) {
-            if (!mCompact) {
+            if (mDestroyed || !mCompact) {
                 return;
             }
             if (mCompactDismissWindow != null) {

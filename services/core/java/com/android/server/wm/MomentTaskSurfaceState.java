@@ -53,6 +53,7 @@ final class MomentTaskSurfaceState {
     private float mCompactRestoreScale;
     private float mCompactScale;
     private int mCompactStashedSide;
+    private boolean mCompactDragging;
     private float mImeOffset;
     private boolean mImePositionChosenByUser;
     private MomentImeMotion mImeMotion;
@@ -245,7 +246,12 @@ final class MomentTaskSurfaceState {
 
     void setCompactStashedSide(int side) {
         mCompactStashedSide = side;
+        mCompactDragging = false;
     }
+
+    boolean isCompactDragging() { return mCompactDragging; }
+
+    void finishInteraction() { mCompactDragging = false; }
 
     void setCompactDragTransform(float scale, int centerX, int centerY) {
         mScale = scale;
@@ -256,6 +262,7 @@ final class MomentTaskSurfaceState {
         mScale = scale;
         mMomentCompact = false;
         mCompactStashedSide = 0;
+        mCompactDragging = false;
         mTransformAnimating = false;
         mAnimatedAlpha = 1f;
         mAnimatedCropProgress = 1f;
@@ -347,6 +354,7 @@ final class MomentTaskSurfaceState {
     void resetImeUserPosition() { mImePositionChosenByUser = false; }
 
     void beginInteraction() {
+        mCompactDragging = mMomentCompact;
         if (mImeMotion != null) mImeMotion.cancel();
         // Adopt the displayed location before dragging; never jump to the saved location.
         mCenter.y += Math.round(mImeOffset);
@@ -634,6 +642,10 @@ final class MomentTaskSurfaceState {
         mResizeEffects.apply(t, mAnimatedCrop, centerX - width / 2f, centerY - height / 2f,
                 width, height, mTransformAnimating ? mAnimatedDisplayedCornerRadius
                         : mCornerRadius * scale, getDensity());
+        if (mMomentCompact && mCompactStashedSide != 0 && !mCompactDragging) {
+            mWindowEffects.hide(t);
+            mResizeEffects.clear(t);
+        }
         final MomentLayoutSnapshot snapshot = mLayoutSnapshot;
         if (snapshot != null) {
             snapshot.applyBounds(t, mAnimatedCrop, scaleX, scaleY);
@@ -668,6 +680,7 @@ final class MomentTaskSurfaceState {
         cancelTransformAnimation();
         mMomentCompact = false;
         mCompactStashedSide = 0;
+        mCompactDragging = false;
         mPreserveTaskBounds = false;
         mSuppressConversionRelaunch = false;
         mApplied = false;
