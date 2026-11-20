@@ -45,8 +45,8 @@ import android.view.WindowManager.LayoutParams;
 import android.widget.FrameLayout;
 
 import com.android.internal.dynamicanimation.animation.SpringForce;
-
 import com.android.server.UiThread;
+
 
 final class MomentHandleWindow {
 
@@ -68,7 +68,7 @@ final class MomentHandleWindow {
     private static final int RESIZE_EDGE_RIGHT = 1 << 2;
     private static final int RESIZE_EDGE_BOTTOM = 1 << 3;
 
-    private final WindowManagerService mService;
+    private final MomentController mController;
     private final Task mTask;
     private final MomentHandleSurfaces mHandleSurfaces;
     private final Context mContext;
@@ -87,7 +87,7 @@ final class MomentHandleWindow {
 
     MomentHandleWindow(WindowManagerService service, Task task,
             MomentHandleSurfaces handleSurfaces) {
-        mService = service;
+        mController = service.mMomentController;
         mTask = task;
         mHandleSurfaces = handleSurfaces;
         final Context systemUiContext =
@@ -304,7 +304,7 @@ final class MomentHandleWindow {
 
         private final Runnable mSingleTapRunnable = () -> {
             mLastTapUpTime = 0;
-            mService.mMomentController.performMomentBack(mTask);
+            mController.performMomentBack(mTask);
         };
         private final Runnable mLongPressRunnable = () -> {
             if (mCompact || mInteractionBlocked || mDragging || mResizing
@@ -314,7 +314,7 @@ final class MomentHandleWindow {
             mCloseTriggered = true;
             removeCallbacks(mSingleTapRunnable);
             mLastTapUpTime = 0;
-            mService.mMomentController.closeMomentTask(mTask.mTaskId);
+            mController.closeMomentTask(mTask.mTaskId);
         };
 
         HandleView(Context context) {
@@ -330,13 +330,13 @@ final class MomentHandleWindow {
             mDragMotion = new MomentDragMotion(getResources().getDisplayMetrics().density,
                     (x, y) -> {
                         if (mDestroyed || mCompact || mInteractionBlocked) return;
-                        applyInteractiveMomentBounds(mService.mMomentController.moveMomentTask(
+                        applyInteractiveMomentBounds(mController.moveMomentTask(
                                 mTask, Math.round(x), Math.round(y)));
                     });
             mHandleMenu = new MomentHandleMenuController(this,
-                    () -> mService.mMomentController.expandMomentTaskAnimated(mTask.mTaskId),
-                    () -> mService.mMomentController.closeMomentTask(mTask.mTaskId),
-                    () -> mService.mMomentController.enterMomentCompact(mTask),
+                    () -> mController.expandMomentTaskAnimated(mTask.mTaskId),
+                    () -> mController.closeMomentTask(mTask.mTaskId),
+                    () -> mController.enterMomentCompact(mTask),
                     this::updateTopHandleSurface);
         }
 
@@ -375,7 +375,7 @@ final class MomentHandleWindow {
                         false /* dispatch */);
                 mCompactDismissing = false;
                 mCompactStashedSide =
-                        mService.mMomentController.getMomentCompactStashedSide(mTask);
+                        mController.getMomentCompactStashedSide(mTask);
             } else if (compact && !mDragging && !mCompactDismissing
                     && !mCompactMotion.isRunning()) {
                 mCompactMotion.setValues(bounds.exactCenterX(), bounds.exactCenterY(),
@@ -454,7 +454,7 @@ final class MomentHandleWindow {
                     if (timeSinceLastTap > DOUBLE_TAP_TIMEOUT_MS) {
                         mLastTapUpTime = 0;
                     }
-                    mService.mMomentController.animateMomentHandlePress(mTask, true);
+                    mHandleSurfaces.animateBottomPress(true);
                     obtainCompactVelocityTracker();
                     addCompactVelocityMovement(event);
                     postDelayed(mLongPressRunnable, LONG_PRESS_TIMEOUT_MS);
@@ -548,7 +548,7 @@ final class MomentHandleWindow {
                         return true;
                     }
                     if (mResizeEdges != RESIZE_EDGE_NONE) {
-                        mService.mMomentController.finishMomentResize(mTask, mResizeStartScale);
+                        mController.finishMomentResize(mTask, mResizeStartScale);
                         resetResizeGesture();
                         return true;
                     }
@@ -559,7 +559,7 @@ final class MomentHandleWindow {
                     if (!mDragging && !mExceededTouchSlop && isDoubleTap(event)) {
                         removeCallbacks(mSingleTapRunnable);
                         mLastTapUpTime = 0;
-                        mService.mMomentController.expandMomentTaskAnimated(mTask.mTaskId);
+                        mController.expandMomentTaskAnimated(mTask.mTaskId);
                     } else {
                         if (!mDragging && !mExceededTouchSlop) {
                             mLastTapUpTime = event.getEventTime();
@@ -570,7 +570,7 @@ final class MomentHandleWindow {
                         } else {
                             mLastTapUpTime = 0;
                         }
-                        mService.mMomentController.animateMomentHandlePress(mTask, false);
+                        mHandleSurfaces.animateBottomPress(false);
                     }
                     mDragging = false;
                     mExceededTouchSlop = false;
@@ -598,7 +598,7 @@ final class MomentHandleWindow {
                         return true;
                     }
                     mLastTapUpTime = 0;
-                    mService.mMomentController.animateMomentHandlePress(mTask, false);
+                    mHandleSurfaces.animateBottomPress(false);
                     mDragMotion.cancel();
                     recycleCompactVelocityTracker();
                     mDragging = false;
@@ -748,7 +748,7 @@ final class MomentHandleWindow {
                     ? mStartMomentBounds.top : mStartMomentBounds.bottom;
             mResizeStartVectorX = movingX - mResizeFixedX;
             mResizeStartVectorY = movingY - mResizeFixedY;
-            mResizeStartScale = mService.mMomentController.getMomentTaskScale(mTask);
+            mResizeStartScale = mController.getMomentTaskScale(mTask);
         }
 
         private void updateResizeGesture(MotionEvent event) {
@@ -763,7 +763,7 @@ final class MomentHandleWindow {
                 final float relativeDy = Math.abs(dy / mResizeStartVectorY);
                 mResizeUsingHorizontalAxis = relativeDx >= relativeDy;
                 mResizing = true;
-                mService.mMomentController.setMomentResizing(mTask, true);
+                mController.setMomentResizing(mTask, true);
             }
             final float pointerVectorX = event.getRawX(pointerIndex) - mResizeFixedX;
             final float pointerVectorY = event.getRawY(pointerIndex) - mResizeFixedY;
@@ -772,7 +772,7 @@ final class MomentHandleWindow {
                     : pointerVectorY / mResizeStartVectorY;
             final boolean resizeFromLeft = (mResizeEdges & RESIZE_EDGE_LEFT) != 0;
             final boolean resizeFromTop = (mResizeEdges & RESIZE_EDGE_TOP) != 0;
-            final Rect resizedBounds = mService.mMomentController.resizeMomentTask(mTask,
+            final Rect resizedBounds = mController.resizeMomentTask(mTask,
                     mResizeStartScale * scaleFactor, mResizeFixedX, mResizeFixedY,
                     resizeFromLeft, resizeFromTop);
             applyInteractiveMomentBounds(resizedBounds);
@@ -786,12 +786,12 @@ final class MomentHandleWindow {
             updateWindowLayout(bounds);
             final WindowManager windowManager = getWindowManager();
             if (mAdded && windowManager != null) {
-                windowManager.updateViewLayout(this, mLayoutParams);
+                windowManager.updateViewLayout(this, MomentHandleWindow.this.mLayoutParams);
             }
         }
 
         private void resetResizeGesture() {
-            if (mResizing) mService.mMomentController.setMomentResizing(mTask, false);
+            if (mResizing) mController.setMomentResizing(mTask, false);
             mResizeEdges = RESIZE_EDGE_NONE;
             mResizing = false;
             mLastTapUpTime = 0;
@@ -881,7 +881,7 @@ final class MomentHandleWindow {
                 if (mCompactStashedSide != 0) {
                     startCompactSnap(0f, 0f, false /* allowStash */);
                 } else {
-                    mService.mMomentController.restoreMomentCompact(mTask);
+                    mController.restoreMomentCompact(mTask);
                 }
             }
             mDragging = false;
@@ -892,8 +892,8 @@ final class MomentHandleWindow {
             cancelCompactMotion();
             if (mDragging) {
                 mCompactStashedSide = 0;
-                mService.mMomentController.setMomentCompactStashedSide(mTask, 0);
-                mService.mMomentController.finishMomentCompactDrag(mTask);
+                mController.setMomentCompactStashedSide(mTask, 0);
+                mController.finishMomentCompactDrag(mTask);
                 getCompactDismissWindow().hide();
             }
             mDragging = false;
@@ -904,9 +904,9 @@ final class MomentHandleWindow {
 
         private void startCompactSnap(float velocityX, float velocityY, boolean allowStash) {
             final Rect movementBounds =
-                    mService.mMomentController.getMomentCompactMovementBounds(mTask);
+                    mController.getMomentCompactMovementBounds(mTask);
             if (movementBounds.isEmpty()) {
-                mService.mMomentController.finishMomentCompactDrag(mTask);
+                mController.finishMomentCompactDrag(mTask);
                 return;
             }
             if (mCompactMotion.getCenterX() == 0f && mCompactMotion.getCenterY() == 0f) {
@@ -918,12 +918,12 @@ final class MomentHandleWindow {
                     ? mStartMomentBounds.width() : mMomentBounds.width();
             final boolean wasStashed = mCompactStashedSide != 0;
             final boolean stashLeft = allowStash && mCompactStashedSide != 1
-                    && mService.mMomentController.canStashMomentCompact(mTask, -1)
+                    && mController.canStashMomentCompact(mTask, -1)
                     && (velocityX < -COMPACT_STASH_VELOCITY_THRESHOLD
                             || mCompactMotion.getCenterX()
                                     < movementBounds.left - compactWidth / 2f);
             final boolean stashRight = allowStash && mCompactStashedSide != -1
-                    && mService.mMomentController.canStashMomentCompact(mTask, 1)
+                    && mController.canStashMomentCompact(mTask, 1)
                     && (velocityX > COMPACT_STASH_VELOCITY_THRESHOLD
                             || mCompactMotion.getCenterX()
                                     > movementBounds.right + compactWidth / 2f);
@@ -958,10 +958,10 @@ final class MomentHandleWindow {
                     movementBounds.top, movementBounds.bottom, velocityY,
                     () -> {
                         mCompactStashedSide = targetStashedSide;
-                        mService.mMomentController.setMomentCompactStashedSide(
+                        mController.setMomentCompactStashedSide(
                                 mTask, targetStashedSide);
                         if (targetStashedSide == 0) {
-                            mService.mMomentController.finishMomentCompactDrag(mTask);
+                            mController.finishMomentCompactDrag(mTask);
                         }
                     });
         }
@@ -972,10 +972,10 @@ final class MomentHandleWindow {
             }
             mCompactDismissing = true;
             getCompactDismissWindow().hide();
-            final float targetY = mService.mMomentController.getMomentDisplayBottom(mTask)
+            final float targetY = mController.getMomentDisplayBottom(mTask)
                     + mStartMomentBounds.height() + mMomentBounds.height() / 2f;
             mCompactMotion.dismissTo(targetY,
-                    () -> mService.mMomentController.dismissMomentCompactTask(mTask));
+                    () -> mController.dismissMomentCompactTask(mTask));
         }
 
         private void obtainCompactVelocityTracker() {
@@ -1024,7 +1024,7 @@ final class MomentHandleWindow {
             if (mCompactDismissWindow != null) {
                 mCompactDismissWindow.setMagnetProgress(magnetProgress);
             }
-            mService.mMomentController.moveMomentCompactTask(mTask, centerX, centerY,
+            mController.moveMomentCompactTask(mTask, centerX, centerY,
                     magnetProgress, false /* constrainToMovementBounds */);
         }
 
@@ -1037,8 +1037,8 @@ final class MomentHandleWindow {
             if (mCompact && mDragging && !mCompactDismissing
                     && mTask.getWindowingMode() == WINDOWING_MODE_MOMENT) {
                 mCompactStashedSide = 0;
-                mService.mMomentController.setMomentCompactStashedSide(mTask, 0);
-                mService.mMomentController.finishMomentCompactDrag(mTask);
+                mController.setMomentCompactStashedSide(mTask, 0);
+                mController.finishMomentCompactDrag(mTask);
             }
             mDragging = false;
             mCompactMagnetized = false;
