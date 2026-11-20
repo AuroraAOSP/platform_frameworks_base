@@ -53,6 +53,9 @@ final class MomentTaskSurfaceState {
     private float mCompactRestoreScale;
     private float mCompactScale;
     private int mCompactStashedSide;
+    private float mImeOffset;
+    private boolean mImePositionChosenByUser;
+    private MomentImeMotion mImeMotion;
     private boolean mTransformAnimating;
     private boolean mOpening;
     private boolean mClosing;
@@ -333,6 +336,27 @@ final class MomentTaskSurfaceState {
     void setCenter(int centerX, int centerY) {
         mCenter.set(centerX, centerY);
         mHasUserCenter = true;
+    }
+
+    float getImeOffset() { return mImeOffset; }
+
+    void setImeOffset(float offset) { mImeOffset = offset; }
+
+    boolean isImePositionChosenByUser() { return mImePositionChosenByUser; }
+
+    void resetImeUserPosition() { mImePositionChosenByUser = false; }
+
+    void beginInteraction() {
+        if (mImeMotion != null) mImeMotion.cancel();
+        // Adopt the displayed location before dragging; never jump to the saved location.
+        mCenter.y += Math.round(mImeOffset);
+        mImeOffset = 0f;
+        mImePositionChosenByUser = true;
+    }
+
+    MomentImeMotion getImeMotion(Runnable onFrame) {
+        if (mImeMotion == null) mImeMotion = new MomentImeMotion(mTask, this, onFrame);
+        return mImeMotion;
     }
 
     void setScaleFromCorner(float scale, int fixedX, int fixedY,
@@ -625,6 +649,8 @@ final class MomentTaskSurfaceState {
     }
 
     void reset(SurfaceControl.Transaction t) {
+        if (mImeMotion != null) mImeMotion.cancel();
+        mImeOffset = 0f;
         setResizing(false);
         mResizeEffects.clear(t);
         mWindowEffects.hide(t);
@@ -648,6 +674,7 @@ final class MomentTaskSurfaceState {
     }
 
     void destroy(SurfaceControl.Transaction t) {
+        if (mImeMotion != null) mImeMotion.cancel();
         cancelCloseAnimation(t, false /* restoreTask */);
         cancelTransformAnimation();
         mTask.setForceTranslucent(false);
@@ -700,7 +727,7 @@ final class MomentTaskSurfaceState {
             mCenter.set(displayBounds.centerX(), displayBounds.centerY());
         }
         final int left = mCenter.x - width / 2;
-        final int top = mCenter.y - height / 2;
+        final int top = mCenter.y - height / 2 + Math.round(mImeOffset);
         mSurfaceBounds.set(left, top, left + width, top + height);
 
         mDecorationBounds.set(mSurfaceBounds);

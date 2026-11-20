@@ -481,6 +481,7 @@ final class MomentController {
                 startMomentOpenAnimationLocked(task, state, t);
             }
             final boolean showHandle = shouldShowHandleLocked(task, state);
+            updateImeAdjustmentLocked(task, state);
             state.apply(t, showHandle);
             if (isDebugEnabled()) {
                 final Rect letterboxInnerBounds = new Rect();
@@ -555,6 +556,56 @@ final class MomentController {
             applyMomentStateLocked(task, state, true /* allowSurfaceHandle */);
             return state.getSurfaceBounds();
         }
+    }
+
+    void beginInteraction(Task task) {
+        synchronized (mService.mGlobalLock) {
+            final MomentTaskSurfaceState state = getStateLocked(task);
+            if (state != null && task.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+                state.beginInteraction();
+            }
+        }
+    }
+
+    void onImeInsetsChanged(DisplayContent display) {
+        forAllMomentTasksLocked(task -> {
+            final MomentTaskSurfaceState state = getStateLocked(task);
+            if (state != null && task.getDisplayContent() == display) {
+                updateImeAdjustmentLocked(task, state);
+            }
+        });
+    }
+
+    private void updateImeAdjustmentLocked(Task task, MomentTaskSurfaceState state) {
+        final DisplayContent display = task.getDisplayContent();
+        if (display == null) return;
+        final android.view.InsetsSource ime = display.getInsetsStateController()
+                .getRawInsetsState().peekSource(android.view.InsetsSource.ID_IME);
+        final boolean visible = ime != null && ime.isVisible() && !ime.getFrame().isEmpty();
+        if (!visible) state.resetImeUserPosition();
+        float offset = 0f;
+        final WindowState input = display.getImeInputTarget() != null
+                ? display.getImeInputTarget().getWindowState() : display.getImeLayeringTarget();
+        final Task inputTask = input != null ? input.getTask() : null;
+        if (visible && inputTask != null && inputTask.getRootTask() == task.getRootTask()
+                && !state.isMomentCompact() && !state.isTransformAnimating()
+                && !state.isOpening() && !state.isClosing()
+                && !state.isImePositionChosenByUser()) {
+            final Rect base = state.getSurfaceBounds();
+            base.offset(0, -Math.round(state.getImeOffset()));
+            if (base.left < ime.getFrame().right && base.right > ime.getFrame().left) {
+                final Rect safe = new Rect();
+                getMomentSafeBoundsLocked(task, safe);
+                final int gap = Math.round(8 * getDensityLocked(task));
+                offset = Math.min(0, ime.getFrame().top - gap - base.bottom);
+                offset = Math.max(offset, Math.min(0, safe.top - base.top));
+            }
+        }
+        state.getImeMotion(() -> {
+            if (getStateLocked(task) == state && task.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+                applyMomentStateLocked(task, state, true /* allowSurfaceHandle */);
+            }
+        }).animateTo(offset);
     }
 
     void animateMomentHandlePress(Task task, boolean isTouchDown) {
@@ -760,14 +811,6 @@ final class MomentController {
             }
             final Rect safeBounds = new Rect();
             getMomentSafeBoundsLocked(task, safeBounds);
-            final DisplayContent display = task.getDisplayContent();
-            if (display != null) {
-                final android.graphics.Insets imeInsets = display.getInsetsStateController()
-                        .getRawInsetsState().calculateInsets(display.getBounds(), display.getBounds(),
-                                android.view.WindowInsets.Type.ime(), false);
-                safeBounds.bottom = Math.max(safeBounds.top + 1,
-                        Math.min(safeBounds.bottom, display.getBounds().bottom - imeInsets.bottom));
-            }
             final Rect crop = state.getContentCrop();
             final float availableHeight = Math.max(1f, safeBounds.height()
                     - HANDLE_AREA_HEIGHT_DP * getDensityLocked(task));

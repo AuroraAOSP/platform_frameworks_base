@@ -353,6 +353,10 @@ class InsetsPolicy {
         }
         state = adjustVisibilityForIme(target, state, state == originalState);
         state = mPolicy.replaceInsetsSourcesIfNeeded(state, state == originalState);
+        if (target.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+            state = new InsetsState(state, true /* copySources */);
+            clearMomentImeGeometry(state);
+        }
         return adjustInsetsForRoundedCorners(target.mToken, state, state == originalState);
     }
 
@@ -371,6 +375,10 @@ class InsetsPolicy {
                 ? token.getFixedRotationTransformInsetsState()
                 : mStateController.getRawInsetsState();
         outInsetsState.set(srcState, true /* copySources */);
+        if (token != null && token.asActivityRecord() != null
+                && token.asActivityRecord().getWindowingMode() == WINDOWING_MODE_MOMENT) {
+            clearMomentImeGeometry(outInsetsState);
+        }
         for (int i = outInsetsState.sourceSize() - 1; i >= 0; i--) {
             final InsetsSource source = outInsetsState.sourceAt(i);
             if (isTransient(source.getType())) {
@@ -380,6 +388,15 @@ class InsetsPolicy {
         adjustInsetsForRoundedCorners(token, outInsetsState, false /* copyState */);
         if (token != null && token.hasSizeCompatBounds()) {
             outInsetsState.scale(1f / token.getCompatScale());
+        }
+    }
+
+    private static void clearMomentImeGeometry(InsetsState state) {
+        final InsetsSource ime = state.peekSource(ID_IME);
+        if (ime != null) {
+            // Keep IME visibility for clients, but never resize/pan the logical app layout.
+            // WMS translates the entire Moment surface instead. Do not mutate the raw source.
+            ime.setFrame(0, 0, 0, 0).setVisibleFrame(null);
         }
     }
 

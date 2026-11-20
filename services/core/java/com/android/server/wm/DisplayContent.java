@@ -3918,6 +3918,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
                 && mImeWindow.isDisplayed();
         final int imeHeight = getInputMethodWindowVisibleHeight();
         mPinnedTaskController.setAdjustedForIme(imeVisible, imeHeight);
+        mWmService.mMomentController.onImeInsetsChanged(this);
     }
 
     int getInputMethodWindowVisibleHeight() {

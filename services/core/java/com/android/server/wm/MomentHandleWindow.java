@@ -487,6 +487,7 @@ final class MomentHandleWindow {
                     final int dy = (int) event.getRawY(pointerIndex) - mDownRawY;
                     mExceededTouchSlop |= Math.hypot(dx, dy) > mTouchSlop;
                     if (!mDragging && mExceededTouchSlop) {
+                        mController.beginInteraction(mTask);
                         mDragging = true;
                         removeCallbacks(mLongPressRunnable);
                         removeCallbacks(mSingleTapRunnable);
@@ -759,6 +760,7 @@ final class MomentHandleWindow {
                 return;
             }
             if (!mResizing) {
+                mController.beginInteraction(mTask);
                 final float relativeDx = Math.abs(dx / mResizeStartVectorX);
                 final float relativeDy = Math.abs(dy / mResizeStartVectorY);
                 mResizeUsingHorizontalAxis = relativeDx >= relativeDy;
@@ -818,6 +820,7 @@ final class MomentHandleWindow {
                 return;
             }
             if (!mDragging) {
+                mController.beginInteraction(mTask);
                 mDragging = true;
                 cancelCompactMotion();
                 getCompactDismissWindow().show(mTask.mSurfaceControl);
@@ -903,6 +906,7 @@ final class MomentHandleWindow {
         }
 
         private void startCompactSnap(float velocityX, float velocityY, boolean allowStash) {
+            mController.beginInteraction(mTask);
             final Rect movementBounds =
                     mController.getMomentCompactMovementBounds(mTask);
             if (movementBounds.isEmpty()) {
