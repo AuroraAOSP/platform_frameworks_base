@@ -74,6 +74,7 @@ final class MomentTaskSurfaceState {
     private final Rect mFixedLayoutBounds = new Rect();
     private final InsetsState mFixedLayoutInsets = new InsetsState();
     private int mFixedLayoutRotation = -1;
+    private boolean mUpdatingLayout;
 
     MomentTaskSurfaceState(Task task, float scale) {
         mTask = task;
@@ -130,8 +131,8 @@ final class MomentTaskSurfaceState {
 
     Rect getFixedAspectRatioBounds(DisplayContent displayContent) {
         final ActivityRecord activity = mTask.topRunningActivity();
-        final boolean landscape = activity != null
-                && activity.getRequestedConfigurationOrientation()
+        final boolean landscape = MomentOrientationPolicy.resolve(activity, mTask.getBounds(),
+                displayContent.getConfiguration().orientation)
                         == Configuration.ORIENTATION_LANDSCAPE;
         final Rect displayBounds = displayContent.getBounds();
         final int shortEdge = Math.min(displayBounds.width(), displayBounds.height());
@@ -161,6 +162,18 @@ final class MomentTaskSurfaceState {
         mFixedLayoutInsets.set(rawInsets, true /* copySources */);
         mFixedLayoutRotation = rotation;
         return new Rect(mFixedLayoutBounds);
+    }
+
+    boolean beginLayoutUpdate() {
+        if (mUpdatingLayout || isOpening() || isClosing() || isTransformAnimating()) {
+            return false;
+        }
+        mUpdatingLayout = true;
+        return true;
+    }
+
+    void finishLayoutUpdate() {
+        mUpdatingLayout = false;
     }
 
     boolean isMomentCompact() {

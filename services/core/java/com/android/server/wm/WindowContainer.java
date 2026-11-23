@@ -1542,6 +1542,9 @@ class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<
         }
         // The derived class can return a result that is different from the given orientation.
         final int actualOverrideOrientation = getOverrideOrientation();
+        final ActivityRecord activity = asActivityRecord();
+        final boolean momentHandled = activity != null
+                && mWmService.mMomentController.onActivityOrientationChanged(activity);
         if (getConfiguration().orientation != getRequestedConfigurationOrientation(
                 false /* forDisplay */, actualOverrideOrientation)
                 // Update configuration directly only if the change won't be dispatched from
@@ -1550,6 +1553,7 @@ class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<
                 // portrait but the task is still in landscape. While updating from display,
                 // the task can be updated to portrait first so the configuration can be
                 // computed in a consistent environment.
+                && !momentHandled
                 && (inMultiWindowMode()
                         || !handlesOrientationChangeFromDescendant(requestedOrientation))) {
             // Resolve the requested orientation.

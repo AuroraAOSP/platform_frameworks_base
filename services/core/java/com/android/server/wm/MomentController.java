@@ -889,7 +889,33 @@ final class MomentController {
         return state.getPortraitDisplayFrames();
     }
 
+    /** Called under the WM lock, after the activity's requested orientation has been stored. */
+    boolean onActivityOrientationChanged(ActivityRecord activity) {
+        if (activity.getWindowingMode() != WINDOWING_MODE_MOMENT) {
+            return false;
+        }
+        final Task rootTask = activity.getRootTask();
+        if (rootTask == null || rootTask.topRunningActivity() != activity) {
+            return false;
+        }
+        getOrCreateStateLocked(rootTask);
+        // Traversal also picks up requests deferred during opening, closing or a transform.
+        scheduleMomentSurfaceUpdateLocked(rootTask);
+        return true;
+    }
+
     private void ensureMomentTaskLayoutLocked(Task task, MomentTaskSurfaceState state) {
+        if (!state.beginLayoutUpdate()) {
+            return;
+        }
+        try {
+            updateMomentTaskLayoutLocked(task, state);
+        } finally {
+            state.finishLayoutUpdate();
+        }
+    }
+
+    private void updateMomentTaskLayoutLocked(Task task, MomentTaskSurfaceState state) {
         final DisplayContent displayContent = task != null ? task.getDisplayContent() : null;
         if (displayContent == null) {
             return;
