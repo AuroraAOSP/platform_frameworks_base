@@ -335,6 +335,11 @@ final class MomentTaskSurfaceState {
 
     void resetImeUserPosition() { mImePositionChosenByUser = false; }
 
+    void resetImeOffsetForLayout() {
+        if (mImeMotion != null) mImeMotion.cancel();
+        mImeOffset = 0f;
+    }
+
     void beginInteraction() {
         mCompactDragging = mMomentCompact;
         if (mImeMotion != null) mImeMotion.cancel();

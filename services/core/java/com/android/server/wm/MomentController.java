@@ -66,6 +66,7 @@ final class MomentController {
     private static final int ANIMATION_RESTORE_COMPACT = 2;
     private static final int ANIMATION_ENTER_COMPACT = 3;
     private static final int ANIMATION_CONVERT_FULLSCREEN = 4;
+    private static final int ANIMATION_CHANGE_LAYOUT = 5;
 
     private final WindowManagerService mService;
     private final ArrayMap<Integer, MomentTaskSurfaceState> mStates = new ArrayMap<>();
@@ -924,40 +925,69 @@ final class MomentController {
         displayContent.getBounds(displayBounds);
         final boolean landscape = displayBounds.width() > displayBounds.height();
         final Rect desiredBounds = state.getFixedAspectRatioBounds(displayContent);
-        if (!task.getBounds().equals(desiredBounds)) {
+        final boolean boundsChanged = !task.getBounds().equals(desiredBounds);
+        Rect previousSurfaceBounds = null;
+        float previousCornerRadius = 0f;
+        boolean animateLayout = false;
+        if (boundsChanged) {
             final boolean coverLayout = state.hasApplied()
                     && !mLayoutSnapshots.containsKey(task.mTaskId);
+            animateLayout = coverLayout && !state.isMomentCompact();
+            if (animateLayout) {
+                previousSurfaceBounds = state.getSurfaceBounds();
+                previousCornerRadius = state.getDisplayedCornerRadius();
+            }
             if (coverLayout) {
                 captureLayoutSnapshotLocked(task, state.getContentCrop());
             }
+            animateLayout &= mLayoutSnapshots.containsKey(task.mTaskId);
+            state.resetImeOffsetForLayout();
             task.setBounds(desiredBounds);
-            if (mLayoutSnapshots.containsKey(task.mTaskId)) {
-                waitForLayoutLocked(task, !state.isTransformAnimating());
-            }
         }
         final float maxScale = calculateMomentMaxScaleLocked(task);
         state.updateLandscapeLayout(landscape, LANDSCAPE_DEFAULT_SCALE, maxScale);
         if (!landscape && state.getScale() > maxScale) {
             state.setScale(maxScale);
         }
+        if (!boundsChanged) {
+            return;
+        }
+        if (state.isMomentCompact()) {
+            if (!state.isCompactDragging()) {
+                constrainMomentCompactPositionLocked(task, state);
+            }
+        } else {
+            constrainMomentPositionLocked(task, state);
+        }
+        waitForLayoutLocked(task, !animateLayout);
+        if (animateLayout) {
+            final Rect crop = state.getContentCrop();
+            final Rect target = state.getSurfaceBounds();
+            final float endScale = state.getScale();
+            // The layout veil covers app relayout; only its geometry is morphed non-uniformly.
+            // The new app frame is revealed after both drawing and the M3E spatial motion settle.
+            startTaskTransformAnimationFromLocked(task, state,
+                    (float) previousSurfaceBounds.width() / Math.max(1, crop.width()),
+                    (float) previousSurfaceBounds.height() / Math.max(1, crop.height()),
+                    previousSurfaceBounds.exactCenterX(), previousSurfaceBounds.exactCenterY(),
+                    1f, previousCornerRadius, endScale, endScale,
+                    target.exactCenterX(), target.exactCenterY(), 1f,
+                    MomentGeometry.getCornerRadius(getDensityLocked(task)) * endScale,
+                    1f, MomentMotion.DEFAULT_SPATIAL, ANIMATION_CHANGE_LAYOUT);
+        }
     }
 
     private float calculateMomentMaxScaleLocked(Task task) {
         final Rect safeBounds = new Rect();
         getMomentSafeBoundsLocked(task, safeBounds);
-        final Rect taskBounds = task.getBounds();
-        final DisplayContent displayContent = task.getDisplayContent();
-        if (displayContent != null && displayContent.getBounds().width()
-                > displayContent.getBounds().height()) {
-            final int taskWidth = Math.max(1, taskBounds.width());
-            return Math.max(MIN_SCALE,
-                    Math.min(MAX_SCALE, (float) safeBounds.width() / taskWidth));
-        }
-        final int taskHeight = Math.max(1, taskBounds.height());
+        final MomentTaskSurfaceState state = getStateLocked(task);
+        final Rect content = state != null ? state.getContentCrop() : task.getBounds();
         final float density = getDensityLocked(task);
-        final float availableHeight = safeBounds.height()
-                - (HANDLE_MENU_TOP_INSET_DP + HANDLE_AREA_HEIGHT_DP) * density;
-        return Math.max(MIN_SCALE, Math.min(MAX_SCALE, availableHeight / taskHeight));
+        final float availableHeight = Math.max(1f, safeBounds.height()
+                - (HANDLE_MENU_TOP_INSET_DP + HANDLE_AREA_HEIGHT_DP) * density);
+        return Math.max(MIN_SCALE, Math.min(MAX_SCALE,
+                Math.min((float) safeBounds.width() / Math.max(1, content.width()),
+                        availableHeight / Math.max(1, content.height()))));
     }
 
     private float clampScaleLocked(Task task, MomentTaskSurfaceState state, float scale) {
@@ -1359,6 +1389,7 @@ final class MomentController {
                     applyMomentStateLocked(task, state, false /* allowSurfaceHandle */);
                     break;
                 case ANIMATION_CONVERT_FULLSCREEN:
+                case ANIMATION_CHANGE_LAYOUT:
                     state.setCenter(Math.round(endCenterX), Math.round(endCenterY));
                     state.setScale(endScale);
                     constrainMomentPositionLocked(task, state);
