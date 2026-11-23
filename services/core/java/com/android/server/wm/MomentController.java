@@ -74,7 +74,6 @@ final class MomentController {
     private final MomentTaskAnimationRunner mAnimationRunner;
 
     private boolean mEnabled;
-    private boolean mFixedAspectRatio;
     private float mDefaultScale = DEFAULT_SCALE;
 
     MomentController(WindowManagerService service) {
@@ -101,41 +100,6 @@ final class MomentController {
         synchronized (mService.mGlobalLock) {
             return mEnabled;
         }
-    }
-
-    void setFixedAspectRatioFromSettings(boolean fixed) {
-        synchronized (mService.mGlobalLock) {
-            if (mFixedAspectRatio == fixed) {
-                return;
-            }
-            mFixedAspectRatio = fixed;
-            forAllMomentTasksLocked(task -> {
-                final MomentTaskSurfaceState state = getOrCreateStateLocked(task);
-                updateAspectRatioLocked(task, state);
-                scheduleMomentSurfaceUpdateLocked(task);
-            });
-        }
-    }
-
-    private void updateAspectRatioLocked(Task task, MomentTaskSurfaceState state) {
-        if (state.hasFixedAspectRatio() == mFixedAspectRatio || state.isOpening()
-                || state.isClosing() || state.isTransformAnimating()) {
-            return;
-        }
-        captureLayoutSnapshotLocked(task, state.getContentCrop());
-        state.setLayoutSnapshot(mLayoutSnapshots.get(task.mTaskId));
-        state.setFixedAspectRatio(mFixedAspectRatio);
-        ensureMomentTaskLayoutLocked(task, state);
-        if (state.isMomentCompact()) {
-            constrainMomentCompactPositionLocked(task, state);
-        } else {
-            constrainMomentPositionLocked(task, state);
-        }
-        task.forAllActivities(activity -> {
-            activity.ensureActivityConfiguration(true /* ignoreVisibility */);
-        });
-        waitForLayoutLocked(task, true /* animationFinished */);
-        applyMomentStateLocked(task, state, true /* allowSurfaceHandle */);
     }
 
     private void captureLayoutSnapshotLocked(Task task, Rect crop) {
@@ -234,14 +198,6 @@ final class MomentController {
                 Settings.Secure.MOMENT_ENABLED, 0, userId) != 0;
     }
 
-    boolean shouldSuppressRelaunchForConversion(ActivityRecord activity) {
-        synchronized (mService.mGlobalLock) {
-            final Task task = activity != null ? activity.getTask() : null;
-            final MomentTaskSurfaceState state = getStateLocked(task);
-            return state != null && state.shouldSuppressConversionRelaunch();
-        }
-    }
-
     void setDefaultScale(float scale) {
         synchronized (mService.mGlobalLock) {
             mDefaultScale = clampScale(scale);
@@ -329,19 +285,14 @@ final class MomentController {
 
             final MomentTaskSurfaceState state = new MomentTaskSurfaceState(rootTask,
                     mDefaultScale);
-            state.setFixedAspectRatio(mFixedAspectRatio);
-            if (mFixedAspectRatio) {
-                final Rect crop = new Rect(taskBounds);
-                crop.offsetTo(0, 0);
-                captureLayoutSnapshotLocked(rootTask, crop);
-                state.setLayoutSnapshot(mLayoutSnapshots.get(rootTask.mTaskId));
-            }
-            state.prepareForFullscreenConversion(mFixedAspectRatio);
+            final Rect crop = new Rect(taskBounds);
+            crop.offsetTo(0, 0);
+            captureLayoutSnapshotLocked(rootTask, crop);
+            state.setLayoutSnapshot(mLayoutSnapshots.get(rootTask.mTaskId));
+            state.prepareForFullscreenConversion();
             mStates.put(rootTask.mTaskId, state);
-            if (mFixedAspectRatio) {
-                markNoAnimationLocked(rootTask);
-                rootTask.setWindowingMode(WINDOWING_MODE_MOMENT);
-            }
+            markNoAnimationLocked(rootTask);
+            rootTask.setWindowingMode(WINDOWING_MODE_MOMENT);
             ensureMomentTaskLayoutLocked(rootTask, state);
             constrainMomentPositionLocked(rootTask, state);
             final Rect targetBounds = state.getSurfaceBounds();
@@ -455,7 +406,7 @@ final class MomentController {
     void dumpStatus(PrintWriter pw) {
         synchronized (mService.mGlobalLock) {
             pw.println("Moment enabled=" + mEnabled + " defaultScale=" + mDefaultScale
-                    + " fixedAspectRatio=" + mFixedAspectRatio);
+                    + " contentAspectRatio=" + MomentGeometry.DEFAULT_CONTENT_ASPECT_RATIO);
             dumpTasksLocked(pw);
         }
     }
@@ -472,7 +423,6 @@ final class MomentController {
                 return;
             }
             final MomentTaskSurfaceState state = getOrCreateStateLocked(task);
-            updateAspectRatioLocked(task, state);
             if (state.isMomentCompact() && state.getCompactStashedSide() != 0
                     && !state.isCompactDragging()) {
                 constrainMomentCompactPositionLocked(task, state);
@@ -850,9 +800,7 @@ final class MomentController {
             if (state.isOpening() || state.isClosing() || state.isTransformAnimating()) {
                 return;
             }
-            if (state.hasFixedAspectRatio()) {
-                captureLayoutSnapshotLocked(task, state.getContentCrop());
-            }
+            captureLayoutSnapshotLocked(task, state.getContentCrop());
             final Rect taskBounds = task.getBounds();
             final Rect fullscreenBounds = state.getFullscreenBounds();
             final float endScaleX = (float) fullscreenBounds.width() / taskBounds.width();
@@ -915,7 +863,6 @@ final class MomentController {
         MomentTaskSurfaceState state = target != null ? mStates.get(target.mTaskId) : null;
         if (state == null) {
             state = new MomentTaskSurfaceState(target, mDefaultScale);
-            state.setFixedAspectRatio(mFixedAspectRatio);
             mStates.put(target.mTaskId, state);
         }
         ensureMomentTaskLayoutLocked(target, state);
@@ -937,7 +884,6 @@ final class MomentController {
         MomentTaskSurfaceState state = mStates.get(target.mTaskId);
         if (state == null) {
             state = new MomentTaskSurfaceState(target, mDefaultScale);
-            state.setFixedAspectRatio(mFixedAspectRatio);
             mStates.put(target.mTaskId, state);
         }
         return state.getPortraitDisplayFrames();
@@ -951,12 +897,9 @@ final class MomentController {
         final Rect displayBounds = new Rect();
         displayContent.getBounds(displayBounds);
         final boolean landscape = displayBounds.width() > displayBounds.height();
-        final Rect desiredBounds = state.hasFixedAspectRatio()
-                ? state.getFixedAspectRatioBounds(displayContent) : new Rect(0, 0,
-                landscape ? displayBounds.height() : displayBounds.width(),
-                landscape ? displayBounds.width() : displayBounds.height());
-        if (!state.shouldPreserveTaskBounds() && !task.getBounds().equals(desiredBounds)) {
-            final boolean coverLayout = state.hasFixedAspectRatio() && state.hasApplied()
+        final Rect desiredBounds = state.getFixedAspectRatioBounds(displayContent);
+        if (!task.getBounds().equals(desiredBounds)) {
+            final boolean coverLayout = state.hasApplied()
                     && !mLayoutSnapshots.containsKey(task.mTaskId);
             if (coverLayout) {
                 captureLayoutSnapshotLocked(task, state.getContentCrop());
@@ -1390,7 +1333,6 @@ final class MomentController {
                     applyMomentStateLocked(task, state, false /* allowSurfaceHandle */);
                     break;
                 case ANIMATION_CONVERT_FULLSCREEN:
-                    state.finishFullscreenConversion();
                     state.setCenter(Math.round(endCenterX), Math.round(endCenterY));
                     state.setScale(endScale);
                     constrainMomentPositionLocked(task, state);
@@ -1499,8 +1441,7 @@ final class MomentController {
 
     private void exitMomentTaskLocked(Task task) {
         final MomentTaskSurfaceState currentState = getStateLocked(task);
-        if (currentState != null && currentState.hasFixedAspectRatio()
-                && !mLayoutSnapshots.containsKey(task.mTaskId)) {
+        if (currentState != null && !mLayoutSnapshots.containsKey(task.mTaskId)) {
             captureLayoutSnapshotLocked(task, currentState.getContentCrop());
         }
         final MomentTaskSurfaceState state = mStates.remove(task.mTaskId);

@@ -47,8 +47,6 @@ final class MomentTaskSurfaceState {
     private float mScale;
     private boolean mHasUserCenter;
     private boolean mApplied;
-    private boolean mPreserveTaskBounds;
-    private boolean mSuppressConversionRelaunch;
     private boolean mMomentCompact;
     private float mCompactRestoreScale;
     private float mCompactScale;
@@ -71,7 +69,6 @@ final class MomentTaskSurfaceState {
     private int mAnimationGeneration;
     private boolean mLandscapeLayout;
     private float mScaleBeforeLandscape;
-    private boolean mFixedAspectRatio;
     private volatile MomentLayoutSnapshot mLayoutSnapshot;
     private final Rect mFixedLayoutDisplayBounds = new Rect();
     private final Rect mFixedLayoutBounds = new Rect();
@@ -118,19 +115,8 @@ final class MomentTaskSurfaceState {
         mResizeEffects.setActive(resizing);
     }
 
-    void prepareForFullscreenConversion(boolean fixedAspectRatio) {
-        mPreserveTaskBounds = !fixedAspectRatio;
-        mSuppressConversionRelaunch = !fixedAspectRatio;
+    void prepareForFullscreenConversion() {
         mApplied = true;
-    }
-
-    boolean hasFixedAspectRatio() {
-        return mFixedAspectRatio;
-    }
-
-    void setFixedAspectRatio(boolean fixed) {
-        mFixedAspectRatio = fixed;
-        mPreserveTaskBounds = false;
     }
 
     void setLayoutSnapshot(MomentLayoutSnapshot snapshot) {
@@ -159,39 +145,22 @@ final class MomentTaskSurfaceState {
         }
         final DisplayFrames frames = new DisplayFrames();
         displayContent.updateDisplayFrames(frames, rotation,
-                landscape ? Math.round(shortEdge * 16f / 9f) : shortEdge,
-                landscape ? shortEdge : Math.round(shortEdge * 16f / 9f));
+                landscape ? Math.round(shortEdge * MomentGeometry.DEFAULT_CONTENT_ASPECT_RATIO)
+                        : shortEdge,
+                landscape ? shortEdge
+                        : Math.round(shortEdge * MomentGeometry.DEFAULT_CONTENT_ASPECT_RATIO));
         displayContent.getDisplayPolicy().simulateLayoutDisplay(frames);
         final Rect frame = frames.mInsetsState.getDisplayFrame();
         final Insets bars = frames.mInsetsState.calculateInsets(frame, frame,
                 systemBars(), true /* ignoreVisibility */);
         // Reserve system-bar insets outside the fixed-ratio content. The existing crop then
         // produces an actual 16:9 (or 9:16) visible app surface, not a shortened 16:9 task.
-        if (landscape) {
-            final int contentHeight = Math.max(1, shortEdge - bars.top - bars.bottom);
-            mFixedLayoutBounds.set(0, 0, Math.round(contentHeight * 16f / 9f)
-                    + bars.left + bars.right, shortEdge);
-        } else {
-            final int contentWidth = Math.max(1, shortEdge - bars.left - bars.right);
-            mFixedLayoutBounds.set(0, 0, shortEdge,
-                    Math.round(contentWidth * 16f / 9f) + bars.top + bars.bottom);
-        }
+        mFixedLayoutBounds.set(MomentGeometry.getContentBounds(shortEdge, landscape,
+                MomentGeometry.DEFAULT_CONTENT_ASPECT_RATIO, bars));
         mFixedLayoutDisplayBounds.set(displayBounds);
         mFixedLayoutInsets.set(rawInsets, true /* copySources */);
         mFixedLayoutRotation = rotation;
         return new Rect(mFixedLayoutBounds);
-    }
-
-    boolean shouldPreserveTaskBounds() {
-        return mPreserveTaskBounds;
-    }
-
-    boolean shouldSuppressConversionRelaunch() {
-        return mSuppressConversionRelaunch;
-    }
-
-    void finishFullscreenConversion() {
-        mSuppressConversionRelaunch = false;
     }
 
     boolean isMomentCompact() {
@@ -390,10 +359,7 @@ final class MomentTaskSurfaceState {
     DisplayFrames getPortraitDisplayFrames() {
         final DisplayContent displayContent = mTask.getDisplayContent();
         final Rect taskBounds = mTask.getBounds();
-        if (displayContent == null || taskBounds.isEmpty()
-                || (!mFixedAspectRatio
-                        && (displayContent.getBounds().width() <= displayContent.getBounds().height()
-                                || taskBounds.width() >= taskBounds.height()))) {
+        if (displayContent == null || taskBounds.isEmpty()) {
             return null;
         }
         final int rotation = taskBounds.width() > taskBounds.height()
@@ -681,8 +647,6 @@ final class MomentTaskSurfaceState {
         mMomentCompact = false;
         mCompactStashedSide = 0;
         mCompactDragging = false;
-        mPreserveTaskBounds = false;
-        mSuppressConversionRelaunch = false;
         mApplied = false;
     }
 

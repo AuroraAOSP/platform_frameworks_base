@@ -16,11 +16,13 @@
 
 package com.android.server.wm;
 
+import android.graphics.Insets;
 import android.graphics.Rect;
 import android.graphics.RectF;
 
 final class MomentGeometry {
 
+    static final float DEFAULT_CONTENT_ASPECT_RATIO = 16f / 9f;
     static final int CORNER_RADIUS_DP = 28;
     static final int HANDLE_AREA_HEIGHT_DP = 18;
     static final int MIN_HANDLE_HEIGHT_DP = 2;
@@ -37,6 +39,18 @@ final class MomentGeometry {
 
 
     private MomentGeometry() {
+    }
+
+    /** The ratio describes visible content, excluding the simulated system bars. */
+    static Rect getContentBounds(int shortEdge, boolean landscape, float aspectRatio, Insets bars) {
+        if (landscape) {
+            final int contentHeight = Math.max(1, shortEdge - bars.top - bars.bottom);
+            return new Rect(0, 0, Math.round(contentHeight * aspectRatio)
+                    + bars.left + bars.right, shortEdge);
+        }
+        final int contentWidth = Math.max(1, shortEdge - bars.left - bars.right);
+        return new Rect(0, 0, shortEdge,
+                Math.round(contentWidth * aspectRatio) + bars.top + bars.bottom);
     }
 
     static float dpToPx(float density, float dp) {
