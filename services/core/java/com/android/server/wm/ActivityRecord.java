@@ -3225,7 +3225,7 @@ final class ActivityRecord extends WindowToken {
         final boolean supportsMultiWindow = task != null
                 ? task.supportsMultiWindow() || supportsMultiWindow()
                 : supportsMultiWindow();
-        if (WindowConfiguration.inMultiWindowMode(windowingMode) && supportsMultiWindow
+        if (ConfigurationContainer.inMultiWindowMode(windowingMode) && supportsMultiWindow
                 && !mAtmService.mForceResizableActivities) {
             // The non resizable app will be letterboxed instead of being forced resizable.
             return false;

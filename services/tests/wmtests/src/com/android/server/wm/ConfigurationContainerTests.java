@@ -21,6 +21,7 @@ import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
@@ -35,6 +36,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import android.app.WindowConfiguration;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.platform.test.annotations.Presubmit;
@@ -57,6 +59,27 @@ import java.util.List;
 @SmallTest
 @Presubmit
 public class ConfigurationContainerTests {
+
+    @Test
+    public void testMomentMultiWindowCompatibilityDoesNotChangeWmSemantics() {
+        final TestConfigurationContainer root = new TestConfigurationContainer();
+        root.setWindowingMode(WINDOWING_MODE_MOMENT);
+        final TestConfigurationContainer child = root.addChild();
+        assertFalse(WindowConfiguration.inMultiWindowMode(WINDOWING_MODE_MOMENT));
+        assertTrue(root.inMultiWindowMode());
+        assertTrue(child.inMultiWindowMode());
+        assertTrue(root.getWindowConfiguration().tasksAreFloating());
+        assertEquals(WINDOWING_MODE_MOMENT, child.getWindowingMode());
+    }
+
+    @Test
+    public void testOtherMultiWindowModesKeepTheirCompatibilityState() {
+        for (int mode : new int[]{WINDOWING_MODE_FULLSCREEN, WINDOWING_MODE_UNDEFINED,
+                WINDOWING_MODE_FREEFORM, WINDOWING_MODE_PINNED, WINDOWING_MODE_MULTI_WINDOW}) {
+            assertEquals(WindowConfiguration.inMultiWindowMode(mode),
+                    ConfigurationContainer.inMultiWindowMode(mode));
+        }
+    }
 
     @Test
     public void testConfigurationInit() {

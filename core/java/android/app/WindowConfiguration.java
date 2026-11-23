@@ -843,13 +843,14 @@ public class WindowConfiguration implements Parcelable, Comparable<WindowConfigu
     }
 
     /**
-     * Returns {@code true} if the windowingMode represents a window in multi-window mode.
-     * I.e. sharing the screen with another activity.
+     * Returns whether the windowing mode should be reported as multi-window to applications.
+     * Moment uses its own bounded layout without exposing the multi-window compatibility state.
      * @hide
      */
     public static boolean inMultiWindowMode(@WindowingMode int windowingMode) {
         return windowingMode != WINDOWING_MODE_FULLSCREEN
-                && windowingMode != WINDOWING_MODE_UNDEFINED;
+                && windowingMode != WINDOWING_MODE_UNDEFINED
+                && windowingMode != WINDOWING_MODE_MOMENT;
     }
 
     /**

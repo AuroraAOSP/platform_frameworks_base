@@ -678,7 +678,13 @@ public abstract class ConfigurationContainer<E extends ConfigurationContainer> {
     public boolean inMultiWindowMode() {
         @WindowConfiguration.WindowingMode int windowingMode =
                 mFullConfiguration.windowConfiguration.getWindowingMode();
-        return WindowConfiguration.inMultiWindowMode(windowingMode);
+        return inMultiWindowMode(windowingMode);
+    }
+
+    /** WM layout and task policies must retain Moment's internal multi-window semantics. */
+    static boolean inMultiWindowMode(@WindowConfiguration.WindowingMode int windowingMode) {
+        return WindowConfiguration.inMultiWindowMode(windowingMode)
+                || WindowConfiguration.isMomentWindowingMode(windowingMode);
     }
 
     public boolean inPinnedWindowingMode() {

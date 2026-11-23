@@ -165,7 +165,9 @@ public class WindowLayout {
         }
 
         final boolean noLimits = (attrs.flags & FLAG_LAYOUT_NO_LIMITS) != 0;
-        final boolean inMultiWindowMode = WindowConfiguration.inMultiWindowMode(windowingMode);
+        // Layout still needs to constrain Moment even though apps are not told it is multi-window.
+        final boolean inMultiWindowMode = WindowConfiguration.inMultiWindowMode(windowingMode)
+                || WindowConfiguration.isMomentWindowingMode(windowingMode);
 
         // TYPE_SYSTEM_ERROR is above the NavigationBar so it can't be allowed to extend over it.
         // Also, we don't allow windows in multi-window mode to extend out of the screen.

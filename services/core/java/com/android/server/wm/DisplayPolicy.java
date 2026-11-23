@@ -2696,7 +2696,7 @@ public class DisplayPolicy {
         if (win.getWindowingMode() == WINDOWING_MODE_MOMENT) {
             return false;
         }
-        if (!WindowConfiguration.inMultiWindowMode(win.getWindowingMode())) {
+        if (!win.inMultiWindowMode()) {
             // Always accept the window not in multi-window mode.
             return true;
         }
@@ -2711,7 +2711,7 @@ public class DisplayPolicy {
         if (app.getWindowingMode() == WINDOWING_MODE_MOMENT) {
             return false;
         }
-        if (!WindowConfiguration.inMultiWindowMode(app.getWindowingMode())) {
+        if (!app.inMultiWindowMode()) {
             // Always accept the app not in multi-window mode.
             return true;
         }
