@@ -22,8 +22,6 @@ import static android.view.ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY;
 import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL;
 
-import static com.android.server.wm.MomentGeometry.HANDLE_MENU_TOP_INSET_DP;
-import static com.android.server.wm.MomentGeometry.HANDLE_MENU_WIDTH_DP;
 
 import android.app.ActivityThread;
 import android.content.Context;
@@ -31,7 +29,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Region;
 import android.os.Handler;
 import android.os.VibrationAttributes;
@@ -149,7 +146,6 @@ final class MomentHandleWindow {
             mAdded = false;
             mSurfaceLayerUpdateScheduled = false;
             mView = null;
-            mHandleSurfaces.hideTop();
             if (mCompactDismissWindow != null) {
                 mCompactDismissWindow.destroy();
                 mCompactDismissWindow = null;
@@ -230,9 +226,8 @@ final class MomentHandleWindow {
         }
         final int touchHeight = dpToPx(HANDLE_TOUCH_HEIGHT_DP);
         final int cornerInset = dpToPx(CORNER_TOUCH_SIZE_DP) / 2;
-        final int topInset = dpToPx(HANDLE_MENU_TOP_INSET_DP);
-        final int windowWidth = Math.max(momentBounds.width() + cornerInset * 2,
-                dpToPx(HANDLE_MENU_WIDTH_DP));
+        final int topInset = cornerInset;
+        final int windowWidth = momentBounds.width() + cornerInset * 2;
         mLayoutParams.x = momentBounds.centerX() - windowWidth / 2;
         mLayoutParams.y = momentBounds.top - topInset;
         mLayoutParams.width = Math.max(1, windowWidth);
@@ -282,9 +277,6 @@ final class MomentHandleWindow {
             implements ViewTreeObserver.OnComputeInternalInsetsListener {
 
         private final Rect mMomentBounds = new Rect();
-        private final Rect mTmpLocalTaskBounds = new Rect();
-        private final Rect mTmpTopHandleBounds = new Rect();
-        private final RectF mTmpHandleBounds = new RectF();
         private final Paint mStashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private com.android.internal.dynamicanimation.animation.SpringAnimation mStashAnimator;
         private boolean mStashVisible;
@@ -297,7 +289,6 @@ final class MomentHandleWindow {
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH);
 
         private boolean mCloseTriggered;
-        private boolean mTopHandlePressed;
         private boolean mDragging;
         private boolean mResizing;
         private boolean mResizeUsingHorizontalAxis;
@@ -330,7 +321,6 @@ final class MomentHandleWindow {
         private int mLastTapRawX;
         private int mLastTapRawY;
         private final Rect mStartMomentBounds = new Rect();
-        private final MomentHandleMenuController mHandleMenu;
 
         private final Runnable mSingleTapRunnable = () -> {
             mLastTapUpTime = 0;
@@ -363,11 +353,6 @@ final class MomentHandleWindow {
                         applyInteractiveMomentBounds(mController.moveMomentTask(
                                 mTask, Math.round(x), Math.round(y)));
                     });
-            mHandleMenu = new MomentHandleMenuController(this,
-                    () -> mController.expandMomentTaskAnimated(mTask.mTaskId),
-                    () -> mController.closeMomentTask(mTask.mTaskId),
-                    () -> mController.enterMomentCompact(mTask),
-                    this::updateTopHandleSurface);
         }
 
         @Override
@@ -381,7 +366,6 @@ final class MomentHandleWindow {
             removeCallbacks(mSingleTapRunnable);
             cancelNonCompactGesture();
             abortCompactInteraction();
-            mHandleMenu.destroy();
             if (mStashAnimator != null) mStashAnimator.cancel();
             getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
             super.onDetachedFromWindow();
@@ -397,9 +381,6 @@ final class MomentHandleWindow {
             if (mCompact && !compact && mCompactDismissWindow != null) {
                 mCompactDismissWindow.destroy();
                 mCompactDismissWindow = null;
-            }
-            if (compact || interactionBlocked) {
-                mHandleMenu.collapseImmediately();
             }
             if (!mCompact && compact) {
                 mCompactMotion.setValues(bounds.exactCenterX(), bounds.exactCenterY(), 0f,
@@ -428,7 +409,6 @@ final class MomentHandleWindow {
                 });
                 mStashAnimator.start();
             }
-            updateTopHandleSurface();
             requestLayout();
             invalidate();
         }
@@ -464,7 +444,6 @@ final class MomentHandleWindow {
                     mStartMomentBounds.set(mMomentBounds);
                     mDragMotion.begin(mMomentBounds.exactCenterX(), mMomentBounds.exactCenterY());
                     mCloseTriggered = false;
-                    mTopHandlePressed = false;
                     mDragging = false;
                     mResizing = false;
                     mCompactMagnetized = false;
@@ -477,16 +456,6 @@ final class MomentHandleWindow {
                         obtainCompactVelocityTracker();
                         addCompactVelocityMovement(event);
                         mLastTapUpTime = 0;
-                        return true;
-                    }
-                    if (isTopHandleHit(event.getX(), event.getY())) {
-                        mTopHandlePressed = true;
-                        removeCallbacks(mSingleTapRunnable);
-                        mLastTapUpTime = 0;
-                        return true;
-                    }
-                    if (mHandleMenu.isExpanded()) {
-                        mHandleMenu.collapse();
                         return true;
                     }
                     mResizeEdges = getResizeEdges(event.getX(), event.getY());
@@ -513,12 +482,6 @@ final class MomentHandleWindow {
                     if (mCompact) {
                         addCompactVelocityMovement(event);
                         updateCompactDrag(event);
-                        return true;
-                    }
-                    if (mTopHandlePressed) {
-                        final int dx = (int) event.getRawX() - mDownRawX;
-                        final int dy = (int) event.getRawY() - mDownRawY;
-                        mExceededTouchSlop |= Math.hypot(dx, dy) > mTouchSlop;
                         return true;
                     }
                     if (mResizeEdges != RESIZE_EDGE_NONE) {
@@ -556,11 +519,6 @@ final class MomentHandleWindow {
                         }
                         return true;
                     }
-                    if (mTopHandlePressed) {
-                        mTopHandlePressed = false;
-                        mExceededTouchSlop = true;
-                        return true;
-                    }
                     final int actionIndex = event.getActionIndex();
                     if (event.getPointerId(actionIndex) == mActivePointerId) {
                         final int newIndex = actionIndex == 0 ? 1 : 0;
@@ -582,14 +540,6 @@ final class MomentHandleWindow {
                     if (mCompact) {
                         addCompactVelocityMovement(event);
                         finishCompactGesture();
-                        return true;
-                    }
-                    if (mTopHandlePressed) {
-                        if (!mExceededTouchSlop && isTopHandleHit(event.getX(), event.getY())) {
-                            mHandleMenu.toggle();
-                        }
-                        mTopHandlePressed = false;
-                        mExceededTouchSlop = false;
                         return true;
                     }
                     if (mResizeEdges != RESIZE_EDGE_NONE) {
@@ -633,11 +583,6 @@ final class MomentHandleWindow {
                         cancelCompactGesture();
                         return true;
                     }
-                    if (mTopHandlePressed) {
-                        mTopHandlePressed = false;
-                        mExceededTouchSlop = false;
-                        return true;
-                    }
                     if (mResizeEdges != RESIZE_EDGE_NONE) {
                         resetResizeGesture();
                         return true;
@@ -650,10 +595,6 @@ final class MomentHandleWindow {
                     mExceededTouchSlop = false;
                     return true;
                 case MotionEvent.ACTION_OUTSIDE:
-                    if (mHandleMenu.isExpanded()) {
-                        mHandleMenu.collapse();
-                        return true;
-                    }
                     return false;
                 default:
                     return false;
@@ -687,9 +628,6 @@ final class MomentHandleWindow {
                 return;
             }
             region.set(taskLeft, taskBottom, taskRight, taskBottom + touchHeight);
-            getCurrentTopHandleBounds(mTmpTopHandleBounds,
-                    true /* includeCollapsedTouchTarget */);
-            region.op(mTmpTopHandleBounds, Region.Op.UNION);
             region.op(taskLeft - cornerInset, taskTop - cornerInset,
                     taskLeft - cornerInset + cornerSize, taskTop - cornerInset + cornerSize,
                     Region.Op.UNION);
@@ -704,25 +642,12 @@ final class MomentHandleWindow {
                     Region.Op.UNION);
         }
 
-        private boolean isTopHandleHit(float x, float y) {
-            getCurrentTopHandleBounds(mTmpTopHandleBounds,
-                    true /* includeCollapsedTouchTarget */);
-            return mTmpTopHandleBounds.contains(Math.round(x), Math.round(y));
-        }
-
         private int getTaskTop() {
-            return dpToPx(HANDLE_MENU_TOP_INSET_DP);
+            return dpToPx(CORNER_TOUCH_SIZE_DP) / 2;
         }
 
         private int getTaskLeft() {
             return mTaskOffsetX;
-        }
-
-        private void getLocalTaskBounds(Rect outBounds) {
-            final int taskLeft = getTaskLeft();
-            final int taskTop = getTaskTop();
-            outBounds.set(taskLeft, taskTop, taskLeft + mMomentBounds.width(),
-                    taskTop + mMomentBounds.height());
         }
 
         void setTaskOffsetX(int taskOffsetX) {
@@ -732,17 +657,6 @@ final class MomentHandleWindow {
             mTaskOffsetX = taskOffsetX;
             requestLayout();
             invalidate();
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            mHandleMenu.measure(widthMeasureSpec, heightMeasureSpec);
-        }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            mHandleMenu.layout(getTaskLeft(), getTaskTop(), mMomentBounds.width());
         }
 
         @Override
@@ -766,25 +680,6 @@ final class MomentHandleWindow {
                         cx + halfWidth, cy + halfHeight, halfWidth, halfWidth, mStashPaint);
             }
             super.dispatchDraw(canvas);
-        }
-
-        private void getCurrentTopHandleBounds(Rect outBounds,
-                boolean includeCollapsedTouchTarget) {
-            getLocalTaskBounds(mTmpLocalTaskBounds);
-            final float density = getResources().getDisplayMetrics().density;
-            MomentGeometry.getTopHandleBounds(mTmpLocalTaskBounds, density,
-                    MomentGeometry.getDisplayedCornerRadius(mTask, mMomentBounds, density),
-                    mHandleMenu.getShapeProgress(), includeCollapsedTouchTarget,
-                    mTmpHandleBounds);
-            mTmpHandleBounds.round(outBounds);
-        }
-
-        private void updateTopHandleSurface() {
-            if (mCompact || mInteractionBlocked || mMomentBounds.isEmpty()) {
-                mHandleSurfaces.hideTop();
-                return;
-            }
-            mHandleSurfaces.showOrUpdateTop(mMomentBounds, mHandleMenu.getShapeProgress());
         }
 
         private int getResizeEdges(float x, float y) {
@@ -874,7 +769,6 @@ final class MomentHandleWindow {
             mDragMotion.cancel();
             removeCallbacks(mLongPressRunnable);
             mHandleSurfaces.animateBottomPress(false);
-            mTopHandlePressed = false;
             mDragging = false;
             mExceededTouchSlop = false;
             mActivePointerId = MotionEvent.INVALID_POINTER_ID;

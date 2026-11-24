@@ -33,13 +33,11 @@ final class MomentHandleSurfaces {
 
     private final Task mTask;
     private final float[] mBottomColor = new float[3];
-    private final float[] mTopColor = new float[3];
     private final Rect mBottomBounds = new Rect();
     private final RectF mTmpBounds = new RectF();
 
     private SurfaceControl mBottomSurface;
     private SurfaceControl mBottomHalo;
-    private SurfaceControl mTopSurface;
     private SpringAnimation mPressAnimator;
     private float mPressProgress;
     private boolean mDestroyed;
@@ -84,39 +82,6 @@ final class MomentHandleSurfaces {
         }
     }
 
-    void showOrUpdateTop(Rect momentBounds, float shapeProgress) {
-        try (SurfaceControl.Transaction t = mTask.mWmService.mTransactionFactory.get()) {
-            synchronized (this) {
-                if (mDestroyed || mTask.mSurfaceControl == null || momentBounds.isEmpty()) {
-                    hideTopLocked(t);
-                } else {
-                    final SurfaceControl parent = mTask.getParentSurfaceControl();
-                    if (parent == null) {
-                        hideTopLocked(t);
-                    } else {
-                        ensureTopSurface(parent);
-                        if (mTopSurface != null) {
-                            final float density = getDensity();
-                            MomentGeometry.getTopHandleBounds(momentBounds, density,
-                                    MomentGeometry.getDisplayedCornerRadius(
-                                            mTask, momentBounds, density),
-                                    shapeProgress, false /* includeCollapsedTouchTarget */,
-                                    mTmpBounds);
-                            applySurfaceBounds(t, mTopSurface, mTmpBounds);
-                            t.reparent(mTopSurface, parent)
-                                    .setColor(mTopSurface,
-                                            toColorArray(Color.WHITE, mTopColor))
-                                    .setAlpha(mTopSurface, 1f)
-                                    .setRelativeLayer(mTopSurface, mTask.mSurfaceControl, 2)
-                                    .show(mTopSurface);
-                        }
-                    }
-                }
-            }
-            t.apply();
-        }
-    }
-
     void animateBottomPress(boolean isTouchDown) {
         mTask.mWmService.mAnimationHandler.post(() -> startPressAnimation(isTouchDown));
     }
@@ -133,15 +98,6 @@ final class MomentHandleSurfaces {
             t.hide(mBottomSurface);
         }
         if (mBottomHalo != null) t.hide(mBottomHalo);
-    }
-
-    void hideTop() {
-        try (SurfaceControl.Transaction t = mTask.mWmService.mTransactionFactory.get()) {
-            synchronized (this) {
-                hideTopLocked(t);
-            }
-            t.apply();
-        }
     }
 
     synchronized void destroy(SurfaceControl.Transaction t) {
@@ -163,11 +119,6 @@ final class MomentHandleSurfaces {
             t.remove(mBottomSurface);
             mBottomSurface.release();
             mBottomSurface = null;
-        }
-        if (mTopSurface != null) {
-            t.remove(mTopSurface);
-            mTopSurface.release();
-            mTopSurface = null;
         }
         if (mBottomHalo != null) {
             t.remove(mBottomHalo);
@@ -245,12 +196,6 @@ final class MomentHandleSurfaces {
                 .setCornerRadius(surface, height / 2f);
     }
 
-    private void hideTopLocked(SurfaceControl.Transaction t) {
-        if (mTopSurface != null) {
-            t.hide(mTopSurface);
-        }
-    }
-
     private void cancelPressAnimationLocked() {
         final SpringAnimation animator = mPressAnimator;
         mPressAnimator = null;
@@ -268,17 +213,6 @@ final class MomentHandleSurfaces {
             mBottomHalo = makeColorLayer(parent, "MomentHandleContrast#" + mTask.mTaskId);
         } catch (OutOfResourcesException e) {
             mBottomSurface = null;
-        }
-    }
-
-    private void ensureTopSurface(SurfaceControl parent) {
-        if (mTopSurface != null || mDestroyed) {
-            return;
-        }
-        try {
-            mTopSurface = makeColorLayer(parent, "MomentTopHandle#" + mTask.mTaskId);
-        } catch (OutOfResourcesException e) {
-            mTopSurface = null;
         }
     }
 

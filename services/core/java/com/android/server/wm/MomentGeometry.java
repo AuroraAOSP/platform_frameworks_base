@@ -28,12 +28,6 @@ final class MomentGeometry {
     static final int MIN_HANDLE_HEIGHT_DP = 2;
     static final int MAX_HANDLE_HEIGHT_DP = 5;
     static final float HANDLE_HEIGHT_WIDTH_RATIO = 0.015f;
-    static final int TOP_HANDLE_HEIGHT_DP = 4;
-    static final int TOP_HANDLE_TOUCH_WIDTH_DP = 100;
-    static final int HANDLE_MENU_WIDTH_DP = 180;
-    static final int HANDLE_MENU_HEIGHT_DP = 48;
-    static final int HANDLE_MENU_GAP_DP = 4;
-    static final int HANDLE_MENU_TOP_INSET_DP = HANDLE_MENU_HEIGHT_DP + HANDLE_MENU_GAP_DP;
     static final int COMPACT_DISMISS_TARGET_SIZE_DP = 96;
     static final float CLOSE_MORPH_FRACTION = 0.72f;
 
@@ -75,32 +69,6 @@ final class MomentGeometry {
         final float centerX = momentBounds.exactCenterX();
         final float centerY = momentBounds.bottom
                 + dpToPx(density, HANDLE_AREA_HEIGHT_DP) / 2f;
-        outBounds.set(centerX - width / 2f, centerY - height / 2f,
-                centerX + width / 2f, centerY + height / 2f);
-    }
-
-    static void getTopHandleBounds(Rect momentBounds, float density, float displayedCornerRadius,
-            float shapeProgress, boolean includeCollapsedTouchTarget, RectF outBounds) {
-        final float visualCollapsedWidth = Math.max(1f, momentBounds.width() / 6f);
-        final float collapsedWidth = includeCollapsedTouchTarget
-                ? Math.max(dpToPx(density, TOP_HANDLE_TOUCH_WIDTH_DP), visualCollapsedWidth)
-                : visualCollapsedWidth;
-        final float collapsedHeight = dpToPx(density, includeCollapsedTouchTarget
-                ? HANDLE_AREA_HEIGHT_DP : TOP_HANDLE_HEIGHT_DP);
-        final float expandedWidth = dpToPx(density, HANDLE_MENU_WIDTH_DP);
-        final float expandedHeight = dpToPx(density, HANDLE_MENU_HEIGHT_DP);
-        final float collapsedCenterX = momentBounds.left + displayedCornerRadius
-                + visualCollapsedWidth / 2f;
-        final float expandedCenterX = momentBounds.exactCenterX();
-        final float collapsedCenterY = includeCollapsedTouchTarget
-                ? momentBounds.top - collapsedHeight / 2f
-                : momentBounds.top + collapsedHeight / 2f;
-        final float expandedCenterY = momentBounds.top
-                - dpToPx(density, HANDLE_MENU_GAP_DP) - expandedHeight / 2f;
-        final float width = lerp(collapsedWidth, expandedWidth, shapeProgress);
-        final float height = lerp(collapsedHeight, expandedHeight, shapeProgress);
-        final float centerX = lerp(collapsedCenterX, expandedCenterX, shapeProgress);
-        final float centerY = lerp(collapsedCenterY, expandedCenterY, shapeProgress);
         outBounds.set(centerX - width / 2f, centerY - height / 2f,
                 centerX + width / 2f, centerY + height / 2f);
     }

@@ -22,8 +22,6 @@ import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 
 import static com.android.server.wm.MomentGeometry.COMPACT_DISMISS_TARGET_SIZE_DP;
 import static com.android.server.wm.MomentGeometry.HANDLE_AREA_HEIGHT_DP;
-import static com.android.server.wm.MomentGeometry.HANDLE_MENU_TOP_INSET_DP;
-import static com.android.server.wm.MomentGeometry.HANDLE_MENU_WIDTH_DP;
 
 import android.app.ActivityOptions;
 import android.app.ActivityThread;
@@ -984,7 +982,7 @@ final class MomentController {
         final Rect content = state != null ? state.getContentCrop() : task.getBounds();
         final float density = getDensityLocked(task);
         final float availableHeight = Math.max(1f, safeBounds.height()
-                - (HANDLE_MENU_TOP_INSET_DP + HANDLE_AREA_HEIGHT_DP) * density);
+                - HANDLE_AREA_HEIGHT_DP * density);
         return Math.max(MIN_SCALE, Math.min(MAX_SCALE,
                 Math.min((float) safeBounds.width() / Math.max(1, content.width()),
                         availableHeight / Math.max(1, content.height()))));
@@ -1021,16 +1019,13 @@ final class MomentController {
         final float maxCenterX;
         final float maxCenterY;
         if (landscape) {
-            final float requiredHalfWidth = Math.max(halfWidth,
-                    HANDLE_MENU_WIDTH_DP * density / 2f);
-            minCenterX = safeBounds.left + requiredHalfWidth;
-            maxCenterX = safeBounds.right - requiredHalfWidth;
+            minCenterX = safeBounds.left + halfWidth;
+            maxCenterX = safeBounds.right - halfWidth;
             maxCenterY = safeBounds.bottom - handleCenterOffset - handleHeight / 2f - halfHeight;
         } else {
-            final float topHandleHalfWidth = Math.max(HANDLE_MENU_WIDTH_DP * density / 2f,
-                    surfaceBounds.width() / 4f);
-            minCenterX = safeBounds.left + topHandleHalfWidth;
-            maxCenterX = safeBounds.right - topHandleHalfWidth;
+            final float bottomHandleHalfWidth = surfaceBounds.width() / 6f;
+            minCenterX = safeBounds.left + bottomHandleHalfWidth;
+            maxCenterX = safeBounds.right - bottomHandleHalfWidth;
             final float maxTaskBottom = safeBounds.bottom - handleCenterOffset - handleHeight / 2f;
             maxCenterY = maxTaskBottom - halfHeight;
         }
