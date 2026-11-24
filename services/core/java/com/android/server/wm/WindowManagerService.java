@@ -32,6 +32,7 @@ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.AppOpsManager.OP_SYSTEM_ALERT_WINDOW;
 import static android.app.StatusBarManager.DISABLE_MASK;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
+import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.admin.DevicePolicyManager.ACTION_DEVICE_POLICY_MANAGER_STATE_CHANGED;
 import static android.content.pm.PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT;
@@ -7174,8 +7175,16 @@ public class WindowManagerService extends IWindowManager.Stub
         try {
             final boolean isHome;
             final int displayId;
+            final int navigationTaskId;
             synchronized (mGlobalLock) {
-                final Task task = mRoot.anyTaskForId(taskId);
+                Task task = mRoot.anyTaskForId(taskId);
+                if (task != null && task.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+                    task = task.getDisplayContent().getTask(candidate -> candidate.isRootTask()
+                            && candidate.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
+                            && candidate.isVisibleRequested()
+                            && (candidate.isActivityTypeStandard()
+                                    || candidate.isActivityTypeHome()));
+                }
                 if (task == null) {
                     if (debugMoment) {
                         Slog.d("MomentNavHandle", "Rejected double tap: task not found " + taskId);
@@ -7184,6 +7193,7 @@ public class WindowManagerService extends IWindowManager.Stub
                 }
                 isHome = task.isActivityTypeHome();
                 displayId = task.getDisplayId();
+                navigationTaskId = task.mTaskId;
             }
             if (isHome) {
                 final StatusBarManagerInternal statusBar =
@@ -7198,7 +7208,7 @@ public class WindowManagerService extends IWindowManager.Stub
                 }
                 return dispatched;
             }
-            mMomentController.convertTaskToCompact(taskId, displayId, null);
+            mMomentController.convertTaskToCompact(navigationTaskId, displayId, null);
             return true;
         } catch (IllegalStateException e) {
             Slog.d("MomentNavHandle", "Unable to handle double tap: " + e.getMessage());
