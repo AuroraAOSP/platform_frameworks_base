@@ -7198,11 +7198,48 @@ public class WindowManagerService extends IWindowManager.Stub
                 }
                 return dispatched;
             }
-            mMomentController.convertTaskToMoment(taskId);
+            mMomentController.convertTaskToCompact(taskId, displayId, null);
             return true;
         } catch (IllegalStateException e) {
             Slog.d("MomentNavHandle", "Unable to handle double tap: " + e.getMessage());
             return false;
+        }
+    }
+
+    private void enforceMomentNavigationCaller() {
+        if (!mAtmService.isCallerRecents(Binder.getCallingUid())) {
+            mContext.enforceCallingOrSelfPermission(android.Manifest.permission.STATUS_BAR,
+                    "Moment navigation requires the recents component or STATUS_BAR");
+        }
+    }
+
+    @Override
+    public boolean canEnterMomentCompact(int taskId, int displayId) {
+        enforceMomentNavigationCaller();
+        synchronized (mGlobalLock) {
+            return !mPolicy.isKeyguardLocked()
+                    && mMomentController.canConvertTaskToCompact(taskId, displayId);
+        }
+    }
+
+    @Override
+    public boolean enterMomentCompact(int taskId, int displayId, Rect handoffBounds,
+            IRemoteCallback readyCallback) {
+        enforceMomentNavigationCaller();
+        synchronized (mGlobalLock) {
+            if (mPolicy.isKeyguardLocked()
+                    || !mMomentController.canConvertTaskToCompact(taskId, displayId)) {
+                return false;
+            }
+            try {
+                mMomentController.setCompactReadyCallback(taskId, readyCallback);
+                mMomentController.convertTaskToCompact(taskId, displayId, handoffBounds);
+                return true;
+            } catch (IllegalStateException e) {
+                mMomentController.setCompactReadyCallback(taskId, null);
+                Slog.d("Moment", "Rejected Compact handoff: " + e.getMessage());
+                return false;
+            }
         }
     }
 

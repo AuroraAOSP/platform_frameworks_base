@@ -486,6 +486,11 @@ interface IWindowManager
     @EnforcePermission("STATUS_BAR")
     boolean handleMomentNavHandleDoubleTap(int taskId);
 
+    /** Trusted navigation clients may query and commit a fullscreen-to-Compact handoff. */
+    boolean canEnterMomentCompact(int taskId, int displayId);
+    boolean enterMomentCompact(int taskId, int displayId, in Rect handoffBounds,
+            IRemoteCallback readyCallback);
+
     /**
     * Called by System UI to indicate the maximum bounds of the system Privacy Indicator, for the
     * current orientation, whether the indicator is showing or not. Should be an array of length

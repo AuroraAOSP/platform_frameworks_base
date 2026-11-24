@@ -85,6 +85,9 @@ final class MomentHandleWindow {
     private volatile boolean mDestroyed;
     private int mTaskOffsetX;
     private final Rect mLastWindowBounds = new Rect();
+    private long mExternalDownTime;
+    private float mExternalX;
+    private float mExternalY;
 
     MomentHandleWindow(WindowManagerService service, Task task,
             MomentHandleSurfaces handleSurfaces) {
@@ -102,6 +105,61 @@ final class MomentHandleWindow {
 
     boolean isOnDisplay(int displayId) {
         return mDisplayId == displayId;
+    }
+
+    /** Called on UiThread by the shared handle, which retains ownership of the pointer stream. */
+    void startExternalCompactDrag(Rect bounds, float x, float y) {
+        if (mView == null) {
+            mView = new HandleView(mContext.createWindowContext(TYPE_NAVIGATION_BAR_PANEL, null));
+        }
+        mView.setMomentBounds(bounds, true /* compact */, false /* interactionBlocked */);
+        mExternalDownTime = android.os.SystemClock.uptimeMillis();
+        mExternalX = x;
+        mExternalY = y;
+        mView.mDownRawX = Math.round(x);
+        mView.mDownRawY = Math.round(y);
+        mView.mStartCenterX = bounds.centerX();
+        mView.mStartCenterY = bounds.centerY();
+        mView.mStartMomentBounds.set(bounds);
+        mView.mActivePointerId = 0;
+        mView.mDragging = true;
+        mView.mCompactMagnetized = false;
+        mView.cancelCompactMotion();
+        mView.mCompactMotion.setValues(bounds.exactCenterX(), bounds.exactCenterY(), 0f,
+                false /* dispatch */);
+        mView.obtainCompactVelocityTracker();
+        final MotionEvent down = externalCompactEvent(MotionEvent.ACTION_DOWN);
+        mView.addCompactVelocityMovement(down);
+        down.recycle();
+        getCompactDismissWindow().show(mTask.mSurfaceControl);
+    }
+
+    void moveExternalCompactDrag(float x, float y) {
+        if (mDestroyed || mView == null) return;
+        mExternalX = x;
+        mExternalY = y;
+        final MotionEvent move = externalCompactEvent(MotionEvent.ACTION_MOVE);
+        mView.addCompactVelocityMovement(move);
+        mView.updateCompactDrag(move);
+        move.recycle();
+    }
+
+    void finishExternalCompactDrag(boolean cancelled) {
+        if (mDestroyed || mView == null) return;
+        final MotionEvent end = externalCompactEvent(
+                cancelled ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP);
+        mView.addCompactVelocityMovement(end);
+        if (cancelled) {
+            mView.cancelCompactGesture();
+        } else {
+            mView.finishCompactGesture();
+        }
+        end.recycle();
+    }
+
+    private MotionEvent externalCompactEvent(int action) {
+        return MotionEvent.obtain(mExternalDownTime, android.os.SystemClock.uptimeMillis(),
+                action, mExternalX, mExternalY, 0);
     }
 
     void showOrUpdate(Rect momentBounds, boolean compact, boolean interactionBlocked) {
@@ -140,6 +198,10 @@ final class MomentHandleWindow {
         }
         mDestroyed = true;
         mHandler.postAtFrontOfQueue(() -> {
+            if (mView != null && !mAdded) {
+                mView.mDragging = false;
+                mView.abortCompactInteraction();
+            }
             if (mAdded && mView != null && getWindowManager() != null) {
                 getWindowManager().removeViewImmediate(mView);
             }
@@ -164,7 +226,8 @@ final class MomentHandleWindow {
                 | LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 | LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        mLayoutParams.privateFlags = PRIVATE_FLAG_TRUSTED_OVERLAY;
+        mLayoutParams.privateFlags = PRIVATE_FLAG_TRUSTED_OVERLAY
+                | LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION;
         mLayoutParams.setFitInsetsTypes(0);
         mLayoutParams.gravity = Gravity.LEFT | Gravity.TOP;
         updateWindowLayout(mView.getMomentBounds());
@@ -277,6 +340,7 @@ final class MomentHandleWindow {
             implements ViewTreeObserver.OnComputeInternalInsetsListener {
 
         private final Rect mMomentBounds = new Rect();
+        private final Region mHitTestRegion = new Region();
         private final Paint mStashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private com.android.internal.dynamicanimation.animation.SpringAnimation mStashAnimator;
         private boolean mStashVisible;
@@ -433,6 +497,10 @@ final class MomentHandleWindow {
         public boolean onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    updateTouchableRegion(mHitTestRegion);
+                    if (!mHitTestRegion.contains((int) event.getX(), (int) event.getY())) {
+                        return false;
+                    }
                     if (mInteractionBlocked || mCompactDismissing) {
                         return true;
                     }
@@ -837,7 +905,7 @@ final class MomentHandleWindow {
                                 true /* allowStash */);
                     } else {
                         vibrate(VibrationEffect.EFFECT_HEAVY_CLICK);
-                        post(this::startCompactDismiss);
+                        mHandler.post(this::startCompactDismiss);
                     }
                 } else {
                     startCompactSnap(mCompactVelocityX, mCompactVelocityY,
@@ -886,16 +954,28 @@ final class MomentHandleWindow {
             final int compactWidth = mStartMomentBounds.width() > 0
                     ? mStartMomentBounds.width() : mMomentBounds.width();
             final boolean wasStashed = mCompactStashedSide != 0;
-            final boolean stashLeft = allowStash && mCompactStashedSide != 1
+            boolean stashLeft = allowStash && mCompactStashedSide != 1
                     && mController.canStashMomentCompact(mTask, -1)
                     && (velocityX < -COMPACT_STASH_VELOCITY_THRESHOLD
                             || mCompactMotion.getCenterX()
                                     < movementBounds.left - compactWidth / 2f);
-            final boolean stashRight = allowStash && mCompactStashedSide != -1
+            boolean stashRight = allowStash && mCompactStashedSide != -1
                     && mController.canStashMomentCompact(mTask, 1)
                     && (velocityX > COMPACT_STASH_VELOCITY_THRESHOLD
                             || mCompactMotion.getCenterX()
-                                    > movementBounds.right + compactWidth / 2f);
+                                     > movementBounds.right + compactWidth / 2f);
+            if (stashLeft || stashRight) {
+                // The collection owns the animation and all members' stashed state.
+                // Clear the old view's drag before its input window is detached.
+                cancelCompactMotion();
+                mDragging = false;
+                mCompactMagnetized = false;
+                getCompactDismissWindow().hide();
+                if (mController.stashMomentCompactCollection(mTask, stashLeft ? -1 : 1)) return;
+                // Admission may have changed since hit testing; fall back to on-screen snap.
+                stashRight = false;
+                stashLeft = false;
+            }
             if (velocityX == 0f) {
                 velocityX = mCompactMotion.getCenterX() < movementBounds.exactCenterX()
                         ? -0.001f : 0.001f;

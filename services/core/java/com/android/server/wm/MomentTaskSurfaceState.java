@@ -460,6 +460,16 @@ final class MomentTaskSurfaceState {
         return true;
     }
 
+    synchronized Rect getDisplayedSurfaceBounds() {
+        if (!mTransformAnimating) return new Rect(getSurfaceBounds());
+        final int halfWidth = Math.round(mContentCrop.width() * mAnimatedScaleX / 2f);
+        final int halfHeight = Math.round(mContentCrop.height() * mAnimatedScaleY / 2f);
+        return new Rect(Math.round(mAnimatedCenterX) - halfWidth,
+                Math.round(mAnimatedCenterY) - halfHeight,
+                Math.round(mAnimatedCenterX) + halfWidth,
+                Math.round(mAnimatedCenterY) + halfHeight);
+    }
+
     synchronized boolean finishTransformAnimation(int generation) {
         if (generation != mAnimationGeneration) {
             return false;
