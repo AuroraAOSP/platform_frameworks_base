@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2026 The uwuAOSP Project
+ * Copyright (C) 2023-2024 The Nameless-AOSP Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,7 +27,6 @@ import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL;
 import android.app.ActivityThread;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -59,6 +59,16 @@ final class MomentHandleWindow {
     private static final float COMPACT_STASH_VELOCITY_THRESHOLD = 18000f;
     private static final int STASH_TOUCH_WIDTH_DP = 24;
     private static final int STASH_TOUCH_HEIGHT_DP = 80;
+    // SunOS-Evo sun-sdk MiniWindowEdgeBarHelper and mini_window_bar_* dimensions.
+    // Original implementation: e11b103, cjh1249131356 <cjh1249131356@gmail.com>.
+    // Rotate the bar at a side edge; keep Moment's independent, larger touch target.
+    private static final int STASH_BAR_COLOR = 0xFFF0F2F2;
+    private static final float STASH_BAR_LENGTH_DP = 114f;
+    private static final float STASH_BAR_THICKNESS_DP = 4.8f;
+    private static final float STASH_BAR_RADIUS_DP = 2.4f;
+    private static final float STASH_BAR_MARGIN_DP = 16f;
+    private static final float STASH_BAR_MIN_THICKNESS_DP = 3f;
+    private static final float STASH_BAR_MIN_LENGTH_DP = 48f;
     private static final float COMPACT_MAGNET_STIFFNESS = MomentMotion.DEFAULT_SPATIAL.stiffness;
     private static final float COMPACT_CATCH_UP_STIFFNESS = 5000f;
     private static final float COMPACT_NO_BOUNCE = SpringForce.DAMPING_RATIO_NO_BOUNCY;
@@ -730,22 +740,25 @@ final class MomentHandleWindow {
         @Override
         protected void dispatchDraw(Canvas canvas) {
             if (!getStashHandleBounds(mMomentBounds).isEmpty()) {
-                // A separate edge affordance, using Moment's existing motion/state.
-                // A broad transparent touch target surrounds the thin, rounded visible bar.
+                // Preserve SunOS-Evo's unoutlined capsule, but keep its physical size legible
+                // when Compact is much smaller than the reference Mini window.
                 final float density = getResources().getDisplayMetrics().density;
-                final float halfWidth = 1.5f * density;
-                final float halfHeight = 24f * density;
-                final float cx = getWidth() / 2f;
+                final float scale = mController.getMomentTaskScale(mTask);
+                final float halfWidth = Math.max(STASH_BAR_MIN_THICKNESS_DP,
+                        STASH_BAR_THICKNESS_DP * scale) * density / 2f;
+                final float halfHeight = Math.max(STASH_BAR_MIN_LENGTH_DP,
+                        STASH_BAR_LENGTH_DP * scale) * density / 2f;
+                final float margin = STASH_BAR_MARGIN_DP * density * scale;
+                final Rect display = mController.getMomentDisplayBounds(mTask);
+                final boolean left = mMomentBounds.right <= display.left;
+                final float cx = left ? margin + halfWidth : getWidth() - margin - halfWidth;
                 final float cy = getHeight() / 2f;
-                mStashPaint.setColor(0x66000000);
-                mStashPaint.setAlpha(Math.round(102 * mStashAlpha));
-                canvas.drawRoundRect(cx - halfWidth - density, cy - halfHeight - density,
-                        cx + halfWidth + density, cy + halfHeight + density,
-                        3 * density, 3 * density, mStashPaint);
-                mStashPaint.setColor(Color.WHITE);
+                final float radius = Math.max(STASH_BAR_MIN_THICKNESS_DP / 2f,
+                        STASH_BAR_RADIUS_DP * scale) * density;
+                mStashPaint.setColor(STASH_BAR_COLOR);
                 mStashPaint.setAlpha(Math.round(255 * mStashAlpha));
                 canvas.drawRoundRect(cx - halfWidth, cy - halfHeight,
-                        cx + halfWidth, cy + halfHeight, halfWidth, halfWidth, mStashPaint);
+                        cx + halfWidth, cy + halfHeight, radius, radius, mStashPaint);
             }
             super.dispatchDraw(canvas);
         }
