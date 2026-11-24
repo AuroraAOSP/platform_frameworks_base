@@ -299,6 +299,10 @@ public class TransitionUtil {
      */
     public static boolean skipReparenting(
             @NonNull TransitionInfo.Change change, @NonNull TransitionInfo info) {
+        // WM retains Moment's task-local transform and elevated parent during navigation.
+        if (isMomentTask(change)) {
+            return true;
+        }
         // Don't reparent anything that isn't independent within its parents.
         if (!TransitionInfo.isIndependent(change, info)) {
             return true;
@@ -311,6 +315,12 @@ public class TransitionUtil {
         }
 
         return false;
+    }
+
+    /** Whether this participant is a WM-owned floating Moment task, not a Quickstep app target. */
+    public static boolean isMomentTask(@NonNull TransitionInfo.Change change) {
+        return change.getTaskInfo() != null && change.getTaskInfo().getWindowingMode()
+                == WINDOWING_MODE_MOMENT;
     }
 
     /**

@@ -532,6 +532,9 @@ public class RecentTasksController implements TaskStackListenerCallback,
      * Returns whether the given task should be excluded from the generated list.
      */
     private boolean excludeTaskFromGeneratedList(TaskInfo taskInfo) {
+        if (taskInfo.configuration.windowConfiguration.isMomentWindowingMode()) {
+            return true;
+        }
         if (taskInfo.getWindowingMode() == WINDOWING_MODE_PINNED) {
             // We don't current send pinned tasks as a part of recent or running tasks
             return true;

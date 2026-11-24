@@ -487,6 +487,9 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
             parent.forAllTasks(t -> {
                 // Skip transient-launch task
                 if (t == transientLaunchRootTask) return false;
+                // A floating Moment is not the navigation task and must not terminate traversal
+                // before the fullscreen task underneath it has joined the recents transition.
+                if (t.getWindowingMode() == WINDOWING_MODE_MOMENT) return false;
                 if (t.isVisibleRequested() && !t.isAlwaysOnTop()) {
                     if (t.isRootTask()) {
                         ProtoLog.v(WmProtoLogGroups.WM_DEBUG_WINDOW_TRANSITIONS,

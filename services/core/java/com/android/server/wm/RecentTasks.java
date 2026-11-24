@@ -1577,6 +1577,7 @@ class RecentTasks {
 
         // Ignore certain windowing modes
         switch (task.getWindowingMode()) {
+            case WINDOWING_MODE_MOMENT:
             case WINDOWING_MODE_PINNED:
                 return false;
             case WINDOWING_MODE_MULTI_WINDOW:

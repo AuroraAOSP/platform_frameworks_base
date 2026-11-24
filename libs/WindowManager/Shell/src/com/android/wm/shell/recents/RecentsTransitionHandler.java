@@ -803,6 +803,7 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
             boolean hasPausingTasks = false;
             for (int i = 0; i < info.getChanges().size(); ++i) {
                 final TransitionInfo.Change change = info.getChanges().get(i);
+                if (TransitionUtil.isMomentTask(change)) continue;
                 if (TransitionUtil.isWallpaper(change)) continue;
                 if (TransitionUtil.isClosingType(change.getMode())) {
                     hasPausingTasks = true;
@@ -838,7 +839,11 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
                 // Provide handler-specific leashes to make sure that animations remain contained to
                 // the scope of ownership of the handler. This is only necessary because we are
                 // handing the animation off to a remote, over which we have no control.
-                mTransitions.getLeashManager().setUpLeashes(mTransition, info, t);
+                final HashSet<TransitionInfo.Change> wmOwned = new HashSet<>();
+                for (TransitionInfo.Change change : info.getChanges()) {
+                    if (TransitionUtil.isMomentTask(change)) wmOwned.add(change);
+                }
+                mTransitions.getLeashManager().setUpLeashes(mTransition, info, t, wmOwned);
 
                 // Cache the token here so we still have a reference to it in case it gets reset
                 // before the callback is invoked.
@@ -882,6 +887,13 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
             for (int i = 0; i < info.getChanges().size(); ++i) {
                 final TransitionInfo.Change change = info.getChanges().get(i);
                 final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
+                if (TransitionUtil.isMomentTask(change)) {
+                    // Keep the independent floating task above navigation, outside the remote
+                    // target list. Its transform and decorations remain owned by WM.
+                    t.show(change.getLeash()).setAlpha(change.getLeash(), 1f);
+                    finishT.show(change.getLeash());
+                    continue;
+                }
                 if (TransitionUtil.isWallpaper(change)) {
                     final RemoteAnimationTarget target = TransitionUtil.newTarget(change,
                             // wallpapers go into the "below" layer space
@@ -1201,6 +1213,11 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
             for (int i = 0; i < info.getChanges().size(); ++i) {
                 final TransitionInfo.Change change = info.getChanges().get(i);
                 final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
+                if (TransitionUtil.isMomentTask(change)) {
+                    // Do not cancel or retarget a fullscreen swipe because a separate floating
+                    // window changes. The default Moment path owns its visibility and animation.
+                    continue;
+                }
                 if (taskInfo != null && mBubbleHelper.isBubbleTask(taskInfo)) {
                     ProtoLog.v(ShellProtoLogGroup.WM_SHELL_RECENTS_TRANSITION,
                             "[%d]   Canceling due to bubble task", mInstanceId);
