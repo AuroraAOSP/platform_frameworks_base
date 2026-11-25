@@ -22,6 +22,7 @@ import static android.view.ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_
 import static android.view.WindowManager.INPUT_CONSUMER_PIP;
 import static android.view.WindowManager.INPUT_CONSUMER_RECENTS_ANIMATION;
 import static android.view.WindowManager.INPUT_CONSUMER_WALLPAPER;
+import static android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
 import static android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
 import static android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
 import static android.view.WindowManager.LayoutParams.INPUT_FEATURE_NO_INPUT_CHANNEL;
@@ -252,6 +253,9 @@ final class InputMonitor {
     @VisibleForTesting
     void populateInputWindowHandle(final InputWindowHandleWrapper inputWindowHandle,
             final WindowState w) {
+        final Task task = w.getTask();
+        final boolean compactInputBlocked =
+                mService.mMomentController.isMomentCompactInputBlocked(task);
         // Add a window to our list of input windows.
         inputWindowHandle.setInputApplicationHandle(w.mActivityRecord != null
                 ? w.mActivityRecord.getInputApplicationHandle(false /* update */) : null);
@@ -267,6 +271,9 @@ final class InputMonitor {
         // window within the primary task but should not get any touches going to the secondary
         // task.
         int flags = w.mAttrs.flags;
+        if (compactInputBlocked) {
+            flags |= FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE;
+        }
         if (w.mAttrs.isModal()) {
             flags = flags | FLAG_NOT_TOUCH_MODAL;
         }
@@ -281,6 +288,8 @@ final class InputMonitor {
                     Integer.toHexString(w.mAttrs.inputFeatures));
         }
 
+        inputWindowHandle.setInputConfigMasked(compactInputBlocked ? InputConfig.DROP_INPUT : 0,
+                InputConfig.DROP_INPUT);
         final boolean focusable = w.canReceiveKeys()
                 && (mDisplayContent.hasOwnFocus() || mDisplayContent.isOnTop());
         if (inputWindowHandle.setFocusable(focusable) && !focusable) {
@@ -290,7 +299,8 @@ final class InputMonitor {
                     mDisplayContent.hasOwnFocus(), mDisplayContent.isOnTop());
         }
 
-        final boolean hasWallpaper = mDisplayContent.mWallpaperController.isWallpaperTarget(w)
+        final boolean hasWallpaper = !compactInputBlocked
+                && mDisplayContent.mWallpaperController.isWallpaperTarget(w)
                 && !mService.mPolicy.isKeyguardShowing()
                 && w.mAttrs.areWallpaperTouchEventsEnabled();
         inputWindowHandle.setHasWallpaper(hasWallpaper);
@@ -304,9 +314,14 @@ final class InputMonitor {
         // what is on screen to what is actually being touched in the UI.
         inputWindowHandle.setScaleFactor(w.mGlobalScale != 1f ? (1f / w.mGlobalScale) : 1f);
 
+        if (compactInputBlocked) {
+            inputWindowHandle.setReplaceTouchableRegionWithCrop(false);
+            inputWindowHandle.setTouchableRegionCrop(null);
+            inputWindowHandle.clearTouchableRegion();
+            return;
+        }
         boolean useSurfaceBoundsAsTouchRegion = false;
         SurfaceControl touchableRegionCrop = null;
-        final Task task = w.getTask();
         if (task != null) {
             if (task.isOrganized() && task.getWindowingMode() != WINDOWING_MODE_FULLSCREEN) {
                 // If the window is in a TaskManaged by a TaskOrganizer then most cropping will

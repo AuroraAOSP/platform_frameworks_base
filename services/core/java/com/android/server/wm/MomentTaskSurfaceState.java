@@ -18,10 +18,13 @@ package com.android.server.wm;
 
 import static android.view.WindowInsets.Type.systemBars;
 
+import static com.android.server.wm.WindowManagerService.UPDATE_FOCUS_NORMAL;
+
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.gui.DropInputMode;
 import android.view.InsetsState;
 import android.view.Surface;
 import android.view.SurfaceControl;
@@ -48,6 +51,7 @@ final class MomentTaskSurfaceState {
     private boolean mHasUserCenter;
     private boolean mApplied;
     private boolean mMomentCompact;
+    private volatile boolean mCompactInputBlocked;
     private float mCompactRestoreScale;
     private float mCompactScale;
     private int mCompactStashedSide;
@@ -212,6 +216,32 @@ final class MomentTaskSurfaceState {
         mCompactScale = mScale;
         mCompactStashedSide = 0;
         mMomentCompact = true;
+        setCompactInputBlocked(true);
+    }
+
+    boolean isCompactInputBlocked() {
+        return mCompactInputBlocked;
+    }
+
+    void setCompactInputBlocked(boolean blocked) {
+        if (mCompactInputBlocked == blocked) return;
+        mCompactInputBlocked = blocked;
+        if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
+            // This is inherited by app-owned child/embedded surfaces, unlike an overlay hitbox.
+            mTask.getSyncTransaction().setDropInputMode(mTask.mSurfaceControl,
+                    blocked ? DropInputMode.ALL : DropInputMode.NONE);
+        }
+        final DisplayContent display = mTask.getDisplayContent();
+        if (display != null) {
+            display.getInputMonitor().setUpdateInputWindowsNeededLw();
+            // Compact may have been the old IME layering target even after key focus moved.
+            // Recompute before focus processing can preserve an obsolete app parent.
+            display.computeImeLayeringTarget(true /* update */);
+            display.updateImeParent();
+            mTask.mWmService.updateFocusedWindowLocked(UPDATE_FOCUS_NORMAL,
+                    true /* updateInputWindows */);
+        }
+        mTask.mWmService.mWindowPlacerLocked.requestTraversal();
     }
 
     float getCompactRestoreScale() {
@@ -248,6 +278,7 @@ final class MomentTaskSurfaceState {
         mTransformAnimating = false;
         mAnimatedAlpha = 1f;
         mAnimatedCropProgress = 1f;
+        setCompactInputBlocked(false);
     }
 
     Rect getSurfaceBounds() {
@@ -485,6 +516,7 @@ final class MomentTaskSurfaceState {
         mTransformAnimating = false;
         mAnimatedAlpha = 1f;
         mAnimatedCropProgress = 1f;
+        if (!mMomentCompact) setCompactInputBlocked(false);
     }
 
     synchronized int beginCloseAnimation(SurfaceControl.Transaction t, int color,
@@ -602,6 +634,8 @@ final class MomentTaskSurfaceState {
     }
 
     private void applyTaskTransform(SurfaceControl.Transaction t) {
+        t.setDropInputMode(mTask.mSurfaceControl,
+                mCompactInputBlocked ? DropInputMode.ALL : DropInputMode.NONE);
         final float scaleX = mTransformAnimating ? mAnimatedScaleX : mScale;
         final float scaleY = mTransformAnimating ? mAnimatedScaleY : mScale;
         final float centerX = mTransformAnimating ? mAnimatedCenterX : mSurfaceBounds.exactCenterX();
@@ -673,12 +707,17 @@ final class MomentTaskSurfaceState {
         cancelCloseAnimation(t, false /* restoreTask */);
         cancelTransformAnimation();
         mMomentCompact = false;
+        setCompactInputBlocked(false);
         mCompactStashedSide = 0;
         mCompactDragging = false;
         mApplied = false;
     }
 
     void destroy(SurfaceControl.Transaction t) {
+        if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
+            t.setDropInputMode(mTask.mSurfaceControl, DropInputMode.NONE);
+        }
+        setCompactInputBlocked(false);
         if (mImeMotion != null) mImeMotion.cancel();
         cancelCloseAnimation(t, false /* restoreTask */);
         cancelTransformAnimation();

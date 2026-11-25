@@ -5350,6 +5350,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
     @Nullable
     final WindowContainer<?> computeImeParent() {
         if (!canComputeImeParent(mImeWindow, mImeLayeringTarget, mImeInputTarget)) {
+            if (mImeParent instanceof ActivityRecord activity
+                    && mWmService.mMomentController.isMomentCompactInputBlocked(
+                            activity.getTask())) {
+                // Input and layering targets can disagree while IMMS changes focus. Never
+                // retain an IME parent that is now cropped, stashed and dropping app input.
+                return mImeContainer.getParent();
+            }
             return null;
         }
         // Return the IME Layering Target's Activity if it is covering the entire screen. If this

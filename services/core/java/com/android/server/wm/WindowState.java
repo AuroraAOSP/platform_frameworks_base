@@ -1903,7 +1903,8 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
      * Input Manager uses when discarding windows from input consideration.
      */
     boolean isPotentialDragTarget(boolean targetInterceptsGlobalDrag) {
-        return (targetInterceptsGlobalDrag || isVisibleNow()) && !mRemoved
+        return !mWmService.mMomentController.isMomentCompactInputBlocked(getTask())
+                && (targetInterceptsGlobalDrag || isVisibleNow()) && !mRemoved
                 && mInputChannelToken != null && mInputWindowHandle != null;
     }
 
@@ -2600,6 +2601,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
 
     /** Check if the window can be the IME layering target. */
     boolean canBeImeLayeringTarget() {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (mIsImWindow) {
             // IME windows can't be IME layering targets as these must be below the IME
             // windows and that wouldn't be possible if the IME window is its own target...silly.
@@ -3000,6 +3002,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
     }
 
     public boolean canReceiveKeys(boolean fromUserTouch) {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (mActivityRecord != null && mTransitionController.shouldKeepFocus(mActivityRecord)) {
             // During transient launch, the transient-hide windows are not visibleRequested
             // or on-top but are kept focusable and thus can receive keys.
@@ -3048,6 +3051,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
      * windowing state and recents animation state.
      **/
     boolean canReceiveTouchInput() {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (mActivityRecord == null  || mActivityRecord.getTask() == null) {
             return true;
         }

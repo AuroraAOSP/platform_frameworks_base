@@ -720,6 +720,13 @@ final class MomentController {
         }
     }
 
+    boolean isMomentCompactInputBlocked(Task task) {
+        synchronized (mService.mGlobalLock) {
+            final MomentTaskSurfaceState state = getStateLocked(task);
+            return state != null && state.isCompactInputBlocked();
+        }
+    }
+
     void setMomentResizing(Task task, boolean resizing) {
         synchronized (mService.mGlobalLock) {
             if (task == null || task.getWindowingMode() != WINDOWING_MODE_MOMENT) return;
@@ -2032,6 +2039,7 @@ final class MomentController {
         final int generation = state.beginTransformAnimation(startScaleX, startScaleY,
                 startCenterX, startCenterY, startAlpha, startDisplayedCornerRadius,
                 startCropProgress);
+        if (endAction == ANIMATION_ENTER_COMPACT) state.setCompactInputBlocked(true);
         final SurfaceControl.Transaction startTransaction = task.getSyncTransaction();
         state.apply(startTransaction, false /* showHandle */);
         if (endAction == ANIMATION_RESTORE_COMPACT) {
