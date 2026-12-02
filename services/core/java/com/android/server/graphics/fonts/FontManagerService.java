@@ -32,6 +32,8 @@ import android.os.ResultReceiver;
 import android.os.SharedMemory;
 import android.os.ShellCallback;
 import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.text.FontConfig;
 import android.util.AndroidException;
 import android.util.ArrayMap;
@@ -41,6 +43,7 @@ import android.util.Slog;
 
 import com.android.internal.R;
 import com.android.internal.annotations.GuardedBy;
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.graphics.fonts.IFontManager;
 import com.android.internal.security.VerityUtils;
 import com.android.internal.util.DumpUtils;
@@ -71,6 +74,7 @@ public final class FontManagerService extends IFontManager.Stub {
 
     private static final String FONT_FILES_DIR = "/data/fonts/files";
     private static final String CONFIG_XML_FILE = "/data/fonts/config/config.xml";
+    static final String VERITY_PROBE_NAME = ".fsverity-probe";
 
     @android.annotation.EnforcePermission(android.Manifest.permission.UPDATE_FONTS)
     @RequiresPermission(Manifest.permission.UPDATE_FONTS)
@@ -129,7 +133,7 @@ public final class FontManagerService extends IFontManager.Stub {
         try {
             synchronized (mUpdatableFontDirLock) {
                 if (mUpdatableFontDir == null) {
-                    return FontManager.RESULT_ERROR_FONT_UPDATER_DISABLED;
+                    return mFontUpdaterStatus;
                 }
                 mUpdatableFontDir.installCustomFont(fontFd.getFileDescriptor());
                 updateSerializedFontMap();
@@ -155,7 +159,7 @@ public final class FontManagerService extends IFontManager.Stub {
         try {
             synchronized (mUpdatableFontDirLock) {
                 if (mUpdatableFontDir == null) {
-                    return FontManager.RESULT_ERROR_FONT_UPDATER_DISABLED;
+                    return mFontUpdaterStatus;
                 }
                 mUpdatableFontDir.clearCustomFont();
                 updateSerializedFontMap();
@@ -311,6 +315,9 @@ public final class FontManagerService extends IFontManager.Stub {
     @Nullable
     private UpdatableFontDir mUpdatableFontDir;
 
+    @GuardedBy("mUpdatableFontDirLock")
+    private int mFontUpdaterStatus = FontManager.RESULT_ERROR_FONT_UPDATER_DISABLED;
+
     // mSerializedFontMapLock can be acquired while holding mUpdatableFontDirLock.
     // mUpdatableFontDirLock should not be newly acquired while holding mSerializedFontMapLock.
     private final Object mSerializedFontMapLock = new Object();
@@ -359,12 +366,81 @@ public final class FontManagerService extends IFontManager.Stub {
         }
     }
 
+    @FunctionalInterface
+    interface VerityProbe {
+        boolean enableAndCheck(String path) throws IOException;
+    }
+
+    static int verityErrorCode(IOException e) {
+        if (e.getCause() instanceof ErrnoException cause) {
+            int errno = cause.errno;
+            if (errno == OsConstants.EOPNOTSUPP || errno == OsConstants.ENOTTY
+                    || errno == OsConstants.ENOSYS) {
+                return FontManager.RESULT_ERROR_FS_VERITY_UNSUPPORTED;
+            }
+            if (errno == OsConstants.EACCES || errno == OsConstants.EPERM
+                    || errno == OsConstants.EROFS || errno == OsConstants.ENOSPC
+                    || errno == OsConstants.EDQUOT || errno == OsConstants.EIO
+                    || errno == OsConstants.ENOENT) {
+                return FontManager.RESULT_ERROR_FAILED_TO_WRITE_FONT_FILE;
+            }
+        }
+        return FontManager.RESULT_ERROR_VERIFICATION_FAILURE;
+    }
+
+    @VisibleForTesting
+    static int getFontUpdaterStatus(boolean safeMode, boolean modern, File filesDir,
+            VerityProbe probe) {
+        if (safeMode) return FontManager.RESULT_ERROR_FONT_UPDATER_SAFE_MODE;
+        if (modern) return FontManager.RESULT_SUCCESS;
+
+        // init owns the directory layout. Never create it or use a different filesystem if absent.
+        String path = new File(filesDir, VERITY_PROBE_NAME).getAbsolutePath();
+        int result;
+        try {
+            try {
+                Os.unlink(path); // Only the reserved entry, even if it is a dangling symlink.
+            } catch (ErrnoException e) {
+                if (e.errno != OsConstants.ENOENT) throw e;
+            }
+            FileDescriptor fd = Os.open(path, OsConstants.O_WRONLY | OsConstants.O_CREAT
+                    | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC, 0600);
+            try {
+                try {
+                    Os.write(fd, new byte[]{1}, 0, 1);
+                } finally {
+                    Os.close(fd); // ENABLE_VERITY requires exclusive access against writers.
+                }
+                try {
+                    if (probe.enableAndCheck(path)) {
+                        result = FontManager.RESULT_SUCCESS;
+                    } else {
+                        Slog.w(TAG, "Font store did not report STATX_ATTR_VERITY after enable");
+                        result = FontManager.RESULT_ERROR_VERIFICATION_FAILURE;
+                    }
+                } catch (IOException e) {
+                    Slog.w(TAG, "Cannot enable or verify fs-verity on the font store", e);
+                    result = verityErrorCode(e);
+                }
+            } finally {
+                Os.unlink(path);
+            }
+        } catch (ErrnoException | IOException | SecurityException e) {
+            Slog.w(TAG, "Cannot create, write or remove font store probe: " + path, e);
+            result = FontManager.RESULT_ERROR_FAILED_TO_WRITE_FONT_FILE;
+        }
+        return result;
+    }
+
     @Nullable
     private UpdatableFontDir createUpdatableFontDir() {
-        // Never read updatable font files in safe mode.
-        if (mIsSafeMode) return null;
-        // If apk verity is supported, fs-verity should be available.
-        if (!VerityUtils.isFsVeritySupported()) return null;
+        File filesDir = new File(FONT_FILES_DIR);
+        mFontUpdaterStatus = getFontUpdaterStatus(mIsSafeMode, VerityUtils.isFsVeritySupported(),
+                filesDir, path -> {
+                    VerityUtils.setUpFsverity(path);
+                    return VerityUtils.hasFsverity(path, false /* allowGetFlagsFallback */);
+                });
+        if (mFontUpdaterStatus != FontManager.RESULT_SUCCESS) return null;
 
         String[] certs = mContext.getResources().getStringArray(
                 R.array.config_fontManagerServiceCerts);
@@ -376,7 +452,7 @@ public final class FontManagerService extends IFontManager.Stub {
             certs = tmp;
         }
 
-        return new UpdatableFontDir(new File(FONT_FILES_DIR), new OtfFontFileParser(),
+        return new UpdatableFontDir(filesDir, new OtfFontFileParser(),
                 new FsverityUtilImpl(certs), new File(CONFIG_XML_FILE));
     }
 
@@ -421,9 +497,7 @@ public final class FontManagerService extends IFontManager.Stub {
             throws SystemFontException {
         synchronized (mUpdatableFontDirLock) {
             if (mUpdatableFontDir == null) {
-                throw new SystemFontException(
-                        FontManager.RESULT_ERROR_FONT_UPDATER_DISABLED,
-                        "The font updater is disabled.");
+                throw new SystemFontException(mFontUpdaterStatus, "The font updater is unavailable.");
             }
             // baseVersion == -1 only happens from shell command. This is filtered and treated as
             // error from SystemApi call.
@@ -441,9 +515,7 @@ public final class FontManagerService extends IFontManager.Stub {
             throws SystemFontException {
         synchronized (mUpdatableFontDirLock) {
             if (mUpdatableFontDir == null) {
-                throw new SystemFontException(
-                        FontManager.RESULT_ERROR_FONT_UPDATER_DISABLED,
-                        "The font updater is disabled.");
+                throw new SystemFontException(mFontUpdaterStatus, "The font updater is unavailable.");
             }
             mUpdatableFontDir.updateFontFallbacks(fallbackRequests);
             updateSerializedFontMap();

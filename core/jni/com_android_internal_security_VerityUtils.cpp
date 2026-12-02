@@ -40,7 +40,7 @@ namespace {
 
 int enableFsverityForFd(JNIEnv *env, jobject clazz, jint fd) {
     if (fd < 0) {
-        return errno;
+        return EBADF;
     }
 
     fsverity_enable_arg arg = {};
@@ -62,13 +62,16 @@ int enableFsverity(JNIEnv *env, jobject clazz, jstring filePath) {
         return EINVAL;
     }
     ::android::base::unique_fd rfd(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+    if (rfd.get() < 0) return errno;
     return enableFsverityForFd(env, clazz, rfd.get());
 }
 
 // Returns whether the file has fs-verity enabled.
 // 0 if it is not present, 1 if is present, and -errno if there was an error.
-int statxForFsverity(JNIEnv *env, jobject /* clazz */, jstring filePath) {
+int statxForFsverity(JNIEnv *env, jobject /* clazz */, jstring filePath,
+                     jboolean allowGetFlagsFallback) {
     ScopedUtfChars path(env, filePath);
+    if (path.c_str() == nullptr) return -EINVAL;
 
     // There are two ways to check whether a file has fs-verity enabled: statx() and FS_IOC_GETFLAGS
     // (See https://www.kernel.org/doc/html/latest/filesystems/fsverity.html#statx and
@@ -83,6 +86,7 @@ int statxForFsverity(JNIEnv *env, jobject /* clazz */, jstring filePath) {
     if (out.stx_attributes_mask & STATX_ATTR_VERITY) {
         return (out.stx_attributes & STATX_ATTR_VERITY) != 0;
     }
+    if (!allowGetFlagsFallback) return 0;
 
     // The filesystem doesn't support STATX_ATTR_VERITY.  This normally means that it doesn't
     // support fs-verity, in which case we should simply return 0.  Unfortunately, virtio-fs is an
@@ -144,7 +148,7 @@ int measureFsverity(JNIEnv *env, jobject /* clazz */, jstring filePath, jbyteArr
 const JNINativeMethod sMethods[] = {
         {"enableFsverityNative", "(Ljava/lang/String;)I", (void *)enableFsverity},
         {"enableFsverityForFdNative", "(I)I", (void *)enableFsverityForFd},
-        {"statxForFsverityNative", "(Ljava/lang/String;)I", (void *)statxForFsverity},
+        {"statxForFsverityNative", "(Ljava/lang/String;Z)I", (void *)statxForFsverity},
         {"measureFsverityNative", "(Ljava/lang/String;[B)I", (void *)measureFsverity},
 };
 

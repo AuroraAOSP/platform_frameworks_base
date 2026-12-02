@@ -63,7 +63,8 @@ public class FontManager {
                     RESULT_ERROR_DOWNGRADING, RESULT_ERROR_FAILED_UPDATE_CONFIG,
                     RESULT_ERROR_FONT_UPDATER_DISABLED, RESULT_ERROR_FONT_NOT_FOUND,
                     RESULT_ERROR_INVALID_FONT_FAMILY_NAME_TO_INSERT_BEFORE,
-                    RESULT_ERROR_INVALID_ARGUMENT, RESULT_ERROR_INVALID_PRIORITY})
+                    RESULT_ERROR_INVALID_ARGUMENT, RESULT_ERROR_INVALID_PRIORITY,
+                    RESULT_ERROR_FONT_UPDATER_SAFE_MODE, RESULT_ERROR_FS_VERITY_UNSUPPORTED})
     @Retention(RetentionPolicy.SOURCE)
     public @interface ResultCode {}
 
@@ -117,14 +118,7 @@ public class FontManager {
      */
     public static final int RESULT_ERROR_FAILED_UPDATE_CONFIG = -6;
 
-    /**
-     * Indicates a failure due to disabled font updater.
-     *
-     * This is typically returned due to missing Linux kernel feature.
-     * The font updater only works with the Linux kernel that has fs-verity feature. The fs-verity
-     * is required after the device shipped with Android 11. Thus the updated device may not have
-     * fs-verity feature and font updater is disabled.
-     */
+    /** Indicates that the font updater is unavailable. */
     public static final int RESULT_ERROR_FONT_UPDATER_DISABLED = -7;
 
     /**
@@ -159,6 +153,18 @@ public class FontManager {
      */
     @FlaggedApi(com.android.text.flags.Flags.FLAG_INSERT_FONT_FAMILY)
     public static final int RESULT_ERROR_INVALID_PRIORITY = -12;
+
+    /**
+     * Font updates are disabled while the device is in safe mode.
+     * @hide
+     */
+    public static final int RESULT_ERROR_FONT_UPDATER_SAFE_MODE = -13;
+
+    /**
+     * The font store does not support the required fs-verity operations.
+     * @hide
+     */
+    public static final int RESULT_ERROR_FS_VERITY_UNSUPPORTED = -14;
 
     /**
      * Indicates a failure of opening font file.

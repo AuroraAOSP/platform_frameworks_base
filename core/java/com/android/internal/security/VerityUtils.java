@@ -21,6 +21,7 @@ import android.annotation.Nullable;
 import android.os.Build;
 import android.os.SystemProperties;
 import android.os.incremental.V4Signature;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Slog;
@@ -64,7 +65,7 @@ public abstract class VerityUtils {
         int errno = enableFsverityNative(filePath);
         if (errno != 0) {
             throw new IOException("Failed to enable fs-verity on " + filePath + ": "
-                    + Os.strerror(errno));
+                    + Os.strerror(errno), new ErrnoException("FS_IOC_ENABLE_VERITY", errno));
         }
     }
 
@@ -79,13 +80,24 @@ public abstract class VerityUtils {
 
     /** Returns whether the file has fs-verity enabled. */
     public static boolean hasFsverity(@NonNull String filePath) {
-        int retval = statxForFsverityNative(filePath);
+        int retval = statxForFsverityNative(filePath, true);
         if (retval < 0) {
             Slog.e(TAG, "Failed to check whether fs-verity is enabled, errno " + -retval + ": "
                     + filePath);
             return false;
         }
         return (retval == 1);
+    }
+
+    /** Checks the verity attribute, preserving errors and optionally allowing the ioctl fallback. */
+    public static boolean hasFsverity(@NonNull String filePath, boolean allowGetFlagsFallback)
+            throws IOException {
+        int result = statxForFsverityNative(filePath, allowGetFlagsFallback);
+        if (result < 0) {
+            throw new ErrnoException("check fs-verity on " + filePath, -result)
+                    .rethrowAsIOException();
+        }
+        return result == 1;
     }
 
     /**
@@ -238,5 +250,6 @@ public abstract class VerityUtils {
     private static native int enableFsverityForFdNative(int fd);
     private static native int measureFsverityNative(@NonNull String filePath,
             @NonNull byte[] digest);
-    private static native int statxForFsverityNative(@NonNull String filePath);
+    private static native int statxForFsverityNative(@NonNull String filePath,
+            boolean allowGetFlagsFallback);
 }
