@@ -31,6 +31,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.text.FontConfig;
 import android.util.ArrayMap;
+import android.util.ArraySet;
 import android.util.AtomicFile;
 import android.util.Base64;
 import android.util.Slog;
@@ -158,6 +159,10 @@ final class UpdatableFontDir {
      */
     private final ArrayMap<String, FontFileInfo> mFontFileInfoMap = new ArrayMap<>();
 
+    // Custom UI selection is not a provider update, even when the PostScript names collide.
+    @Nullable private FontFileInfo mCustomFontInfo;
+    @Nullable private FontFileInfo mLegacyCustomFontInfo;
+
     UpdatableFontDir(File filesDir, FontFileParser parser, FsverityUtil fsverityUtil,
             File configFile) {
         this(filesDir, parser, fsverityUtil, configFile,
@@ -200,6 +205,8 @@ final class UpdatableFontDir {
      */
     /* package */ void loadFontFileMap() {
         mFontFileInfoMap.clear();
+        mCustomFontInfo = null;
+        mLegacyCustomFontInfo = null;
         mLastModifiedMillis = 0;
         mConfigVersion = 1;
         boolean success = false;
@@ -207,13 +214,6 @@ final class UpdatableFontDir {
             PersistentSystemFontConfig.Config config = readPersistentConfig();
             List<PersistentSystemFontConfig.PrioritizedFamily> prioritizedFamilyList =
                     config.prioritizedFamilyList;
-            String activeCustomFont = null;
-            for (FontUpdateRequest.Family family : config.fontFamilies) {
-                if (CUSTOM_FONT_FAMILY_NAME.equals(family.getName())
-                        && !family.getFonts().isEmpty()) {
-                    activeCustomFont = family.getFonts().get(0).getPostScriptName();
-                }
-            }
             mLastModifiedMillis = config.lastModifiedMillis;
 
             File[] dirs = mFilesDir.listFiles();
@@ -224,11 +224,20 @@ final class UpdatableFontDir {
             }
             FontConfig fontConfig = null;
             for (File dir : dirs) {
+                if (FontManagerService.VERITY_PROBE_NAME.equals(dir.getName())) {
+                    try {
+                        Os.unlink(dir.getAbsolutePath());
+                    } catch (ErrnoException e) {
+                        Slog.w(TAG, "Could not remove stale fs-verity probe", e);
+                    }
+                    continue;
+                }
                 if (!dir.getName().startsWith(RANDOM_DIR_PREFIX)) {
                     Slog.e(TAG, "Unexpected dir found: " + dir);
                     return;
                 }
-                if (!config.updatedFontDirs.contains(dir.getName())) {
+                boolean selectedCustomDir = dir.getName().equals(config.customFontDir);
+                if (!selectedCustomDir && !config.updatedFontDirs.contains(dir.getName())) {
                     Slog.i(TAG, "Deleting obsolete dir: " + dir);
                     FileUtils.deleteContentsAndDir(dir);
                     continue;
@@ -249,6 +258,15 @@ final class UpdatableFontDir {
 
                 File customMarker = new File(dir, CUSTOM_FONT_MARKER_FILE);
                 boolean isCustomFont = customMarker.isFile();
+                if (selectedCustomDir && !isCustomFont) {
+                    Slog.e(TAG, "Missing custom font marker in: " + dir);
+                    return;
+                }
+                final boolean legacyCustomDir = isCustomFont && config.customFontDir == null;
+                if (isCustomFont && !selectedCustomDir && !legacyCustomDir) {
+                    FileUtils.deleteContentsAndDir(dir);
+                    continue;
+                }
                 File[] files = dir.listFiles();
                 int expectedFileCount = isCustomFont ? 3 : 2;
                 if (files == null || files.length != expectedFileCount) {
@@ -268,13 +286,20 @@ final class UpdatableFontDir {
                     return;
                 }
 
-                if (isCustomFont
-                        && !Objects.equals(activeCustomFont, mParser.getPostScriptName(fontFile))) {
-                    FileUtils.deleteContentsAndDir(dir);
+                FontFileInfo fontFileInfo = validateFontFile(fontFile, signature, isCustomFont);
+
+                if (isCustomFont) {
+                    if (selectedCustomDir) {
+                        mCustomFontInfo = fontFileInfo;
+                    } else if (Objects.equals(getLegacyCustomFontName(config),
+                            fontFileInfo.getPostScriptName())) {
+                        mCustomFontInfo = fontFileInfo;
+                        mLegacyCustomFontInfo = fontFileInfo;
+                    } else {
+                        FileUtils.deleteContentsAndDir(dir);
+                    }
                     continue;
                 }
-
-                FontFileInfo fontFileInfo = validateFontFile(fontFile, signature, isCustomFont);
                 if (fontConfig == null) {
                     // Use preinstalled font config for checking revision number.
                     fontConfig = mConfigSupplier.apply(Collections.emptyMap());
@@ -286,6 +311,7 @@ final class UpdatableFontDir {
                 addFileToMapIfSameOrNewer(fontFileInfo, prioritizedFamily, fontConfig,
                         /* deleteOldFile= */ true);
             }
+            normalizeLegacyCustomFont(config);
 
             // Treat as error if post script name of font family was not installed.
             for (int i = 0; i < config.fontFamilies.size(); ++i) {
@@ -320,6 +346,8 @@ final class UpdatableFontDir {
             // Delete all files just in case if we find a problematic file.
             if (!success) {
                 mFontFileInfoMap.clear();
+                mCustomFontInfo = null;
+                mLegacyCustomFontInfo = null;
                 mLastModifiedMillis = 0;
                 FileUtils.deleteContents(mFilesDir);
                 mConfigFile.delete();
@@ -408,6 +436,7 @@ final class UpdatableFontDir {
 
             PersistentSystemFontConfig.Config newConfig = new PersistentSystemFontConfig.Config();
             newConfig.lastModifiedMillis = mLastModifiedMillis;
+            newConfig.customFontDir = curConfig.customFontDir;
             for (FontFileInfo info : mFontFileInfoMap.values()) {
                 newConfig.updatedFontDirs.add(info.getRandomizedFontDir().getName());
             }
@@ -426,85 +455,75 @@ final class UpdatableFontDir {
     }
 
     void installCustomFont(FileDescriptor fd) throws SystemFontException {
-        UpdateBackup backup = validateRequestsAndBackup(Collections.emptyList());
-        Map<String, FontUpdateRequest.Family> familyMap = new HashMap<>();
-        for (FontUpdateRequest.Family family : backup.mCurConfig.fontFamilies) {
-            familyMap.put(family.getName(), family);
-        }
-
+        PersistentSystemFontConfig.Config config = readPersistentConfig();
+        FontFileInfo fontInfo = installFontFile(fd, new byte[0], true);
         boolean success = false;
         try {
-            FontFileInfo fontFileInfo = installFontFile(fd, new byte[0], true);
-            FontUpdateRequest.Font font = new FontUpdateRequest.Font(
-                    fontFileInfo.getPostScriptName(),
-                    new FontStyle(FontStyle.FONT_WEIGHT_NORMAL, FontStyle.FONT_SLANT_UPRIGHT),
-                    0,
-                    "");
-            familyMap.put(CUSTOM_FONT_FAMILY_NAME, new FontUpdateRequest.Family(
-                    CUSTOM_FONT_FAMILY_NAME, Collections.singletonList(font)));
-
-            PersistentSystemFontConfig.Config newConfig = new PersistentSystemFontConfig.Config();
-            mLastModifiedMillis = mCurrentTimeSupplier.get();
-            newConfig.lastModifiedMillis = mLastModifiedMillis;
-            for (FontFileInfo info : mFontFileInfoMap.values()) {
-                newConfig.updatedFontDirs.add(info.getRandomizedFontDir().getName());
-            }
-            newConfig.fontFamilies.addAll(familyMap.values());
-            newConfig.prioritizedFamilyList.addAll(backup.mCurConfig.prioritizedFamilyList);
-            writePersistentConfig(newConfig);
-            mConfigVersion++;
+            commitCustomFont(config, fontInfo);
             success = true;
         } finally {
             if (!success) {
-                mFontFileInfoMap.clear();
-                mFontFileInfoMap.putAll(backup.mBackupMap);
-                mLastModifiedMillis = backup.mBackupLastModifiedDate;
+                FileUtils.deleteContentsAndDir(fontInfo.getRandomizedFontDir());
             }
         }
     }
 
     void clearCustomFont() throws SystemFontException {
-        PersistentSystemFontConfig.Config curConfig = readPersistentConfig();
-        PersistentSystemFontConfig.Config newConfig = new PersistentSystemFontConfig.Config();
-        long previousLastModifiedMillis = mLastModifiedMillis;
-        long newLastModifiedMillis = mCurrentTimeSupplier.get();
-        newConfig.lastModifiedMillis = newLastModifiedMillis;
-        newConfig.updatedFontDirs.addAll(curConfig.updatedFontDirs);
-        for (FontUpdateRequest.Family family : curConfig.fontFamilies) {
-            if (!isCustomFontFamily(family)) {
-                newConfig.fontFamilies.add(family);
-            }
+        commitCustomFont(readPersistentConfig(), null);
+    }
+
+    private void commitCustomFont(PersistentSystemFontConfig.Config config,
+            @Nullable FontFileInfo fontInfo) throws SystemFontException {
+        config.customFontDir = fontInfo == null ? null : fontInfo.getRandomizedFontDir().getName();
+        config.lastModifiedMillis = mCurrentTimeSupplier.get();
+        writePersistentConfig(config);
+        // AtomicFile.finishWrite() logs rename failures without reporting them to the caller.
+        if (!Objects.equals(config.customFontDir, readPersistentConfig().customFontDir)) {
+            throw new SystemFontException(FontManager.RESULT_ERROR_FAILED_UPDATE_CONFIG,
+                    "Failed to commit custom font selection.");
         }
-        newConfig.prioritizedFamilyList.addAll(curConfig.prioritizedFamilyList);
-        try {
-            writePersistentConfig(newConfig);
-        } catch (SystemFontException e) {
-            mLastModifiedMillis = previousLastModifiedMillis;
-            throw e;
-        }
-        mLastModifiedMillis = newLastModifiedMillis;
+        // Older app processes can still reference the former font path. A later boot reaps it.
+        mCustomFontInfo = fontInfo;
+        mLegacyCustomFontInfo = null;
+        mLastModifiedMillis = config.lastModifiedMillis;
         mConfigVersion++;
     }
 
     @Nullable
     String getCustomFontName() {
-        PersistentSystemFontConfig.Config config = readPersistentConfig();
-        for (int i = config.fontFamilies.size() - 1; i >= 0; i--) {
-            FontUpdateRequest.Family family = config.fontFamilies.get(i);
-            if (isCustomFontFamily(family)) {
-                return family.getFonts().get(0).getPostScriptName();
-            }
-        }
-        return null;
+        return mCustomFontInfo == null ? null : mCustomFontInfo.getPostScriptName();
     }
 
-    private boolean isCustomFontFamily(FontUpdateRequest.Family family) {
-        if (!CUSTOM_FONT_FAMILY_NAME.equals(family.getName()) || family.getFonts().isEmpty()) {
-            return false;
+    private static int findLegacyCustomFamily(PersistentSystemFontConfig.Config config) {
+        for (int i = config.fontFamilies.size() - 1; i >= 0; i--) {
+            FontUpdateRequest.Family family = config.fontFamilies.get(i);
+            if (CUSTOM_FONT_FAMILY_NAME.equals(family.getName()) && !family.getFonts().isEmpty()) {
+                return i;
+            }
         }
-        FontFileInfo info = mFontFileInfoMap.get(family.getFonts().get(0).getPostScriptName());
-        return info != null
-                && new File(info.getRandomizedFontDir(), CUSTOM_FONT_MARKER_FILE).isFile();
+        return -1;
+    }
+
+    @Nullable
+    private static String getLegacyCustomFontName(PersistentSystemFontConfig.Config config) {
+        int index = findLegacyCustomFamily(config);
+        return index < 0 ? null : config.fontFamilies.get(index).getFonts().get(0).getPostScriptName();
+    }
+
+    private void normalizeLegacyCustomFont(PersistentSystemFontConfig.Config config) {
+        // The old config represented custom selection as an ordinary named family.
+        if (config.customFontDir != null || mLegacyCustomFontInfo == null) {
+            return;
+        }
+        String dir = mLegacyCustomFontInfo.getRandomizedFontDir().getName();
+        if (!config.updatedFontDirs.remove(dir)) {
+            return;
+        }
+        int familyIndex = findLegacyCustomFamily(config);
+        if (familyIndex >= 0) {
+            config.fontFamilies.remove(familyIndex);
+        }
+        config.customFontDir = dir;
     }
 
     private FontConfig.FontFamily resolveFontFilesForUnnamedFamily(
@@ -656,6 +675,7 @@ final class UpdatableFontDir {
             mLastModifiedMillis = mCurrentTimeSupplier.get();
             PersistentSystemFontConfig.Config newConfig = new PersistentSystemFontConfig.Config();
             newConfig.lastModifiedMillis = mLastModifiedMillis;
+            newConfig.customFontDir = curConfig.customFontDir;
             newConfig.updatedFontDirs.addAll(curConfig.updatedFontDirs);
             newConfig.fontFamilies.addAll(curConfig.fontFamilies); // Keep named families
             newConfig.prioritizedFamilyList.addAll(newFallbackList); // Add the new fallbacks
@@ -699,16 +719,16 @@ final class UpdatableFontDir {
                     FontManager.RESULT_ERROR_FAILED_TO_WRITE_FONT_FILE,
                     "Failed to create font directory.");
         }
-        try {
-            // Make newDir executable so that apps can access font file inside newDir.
-            Os.chmod(newDir.getAbsolutePath(), 0711);
-        } catch (ErrnoException e) {
-            throw new SystemFontException(
-                    FontManager.RESULT_ERROR_FAILED_TO_WRITE_FONT_FILE,
-                    "Failed to change mode to 711", e);
-        }
         boolean success = false;
         try {
+            try {
+                // Apps need to traverse the directory to reach the font file.
+                Os.chmod(newDir.getAbsolutePath(), 0711);
+            } catch (ErrnoException e) {
+                throw new SystemFontException(
+                        FontManager.RESULT_ERROR_FAILED_TO_WRITE_FONT_FILE,
+                        "Failed to change mode to 711", e);
+            }
             File tempNewFontFile = new File(newDir, "font.ttf");
             try (FileOutputStream out = new FileOutputStream(tempNewFontFile)) {
                 long copied = isCustomFont
@@ -731,7 +751,7 @@ final class UpdatableFontDir {
                 mFsverityUtil.setUpFsverity(tempNewFontFile.getAbsolutePath());
             } catch (IOException e) {
                 throw new SystemFontException(
-                        FontManager.RESULT_ERROR_VERIFICATION_FAILURE,
+                        FontManagerService.verityErrorCode(e),
                         "Failed to setup fs-verity.", e);
             }
             String fontFileName;
@@ -799,9 +819,22 @@ final class UpdatableFontDir {
                         "Failed to create Typeface from file", t);
             }
 
-            FontConfig fontConfig = getSystemFontConfig();
-            if (!addFileToMapIfSameOrNewer(fontFileInfo, /* prioritizedFamily= */null, fontConfig,
-                    /* deleteOldFile= */ false)) {
+            boolean revisionAccepted;
+            if (isCustomFont) {
+                String name = fontFileInfo.getPostScriptName();
+                long revision = fontFileInfo.getRevision();
+                FontFileInfo signed = lookupFontFileInfo(name);
+                long baseRevision = signed == null ? getPreinstalledFontRevision(name,
+                        mConfigSupplier.apply(Collections.emptyMap())) : signed.getRevision();
+                revisionAccepted = revision >= baseRevision && (mCustomFontInfo == null
+                        || !name.equals(mCustomFontInfo.getPostScriptName())
+                        || revision >= mCustomFontInfo.getRevision());
+            } else {
+                revisionAccepted = addFileToMapIfSameOrNewer(fontFileInfo,
+                        /* prioritizedFamily= */ null, getSystemFontConfig(false),
+                        /* deleteOldFile= */ false);
+            }
+            if (!revisionAccepted) {
                 throw new SystemFontException(
                         FontManager.RESULT_ERROR_DOWNGRADING,
                         "Downgrading font file is forbidden.");
@@ -961,12 +994,6 @@ final class UpdatableFontDir {
      * returns a {@link FontFileInfo} on success. This method does not check if the font revision
      * is higher than the currently used font.
      */
-    @NonNull
-    private FontFileInfo validateFontFile(File file, byte[] pkcs7Signature)
-            throws SystemFontException {
-        return validateFontFile(file, pkcs7Signature, false);
-    }
-
     private FontFileInfo validateFontFile(
             File file, byte[] pkcs7Signature, boolean isCustomFont)
             throws SystemFontException {
@@ -1109,54 +1136,32 @@ final class UpdatableFontDir {
     }
 
     /* package */ FontConfig getSystemFontConfig() {
+        return getSystemFontConfig(true);
+    }
+
+    private FontConfig getSystemFontConfig(boolean includeCustomFont) {
         FontConfig config = mConfigSupplier.apply(getPostScriptMap());
         PersistentSystemFontConfig.Config persistentConfig = readPersistentConfig();
 
         // First, handle the named families.
         List<FontUpdateRequest.Family> families = persistentConfig.fontFamilies;
         List<FontConfig.NamedFamilyList> mergedFamilies =
-                new ArrayList<>(config.getNamedFamilyLists().size() * 2 + families.size());
+                new ArrayList<>(config.getNamedFamilyLists().size() + families.size());
         // We should keep the first font family (config.getFontFamilies().get(0)) because it's used
         // as a fallback font. See SystemFonts.java.
         mergedFamilies.addAll(config.getNamedFamilyLists());
-        FontConfig.NamedFamilyList customFontFamily = null;
-        for (int i = families.size() - 1; i >= 0; --i) {
-            if (isCustomFontFamily(families.get(i))) {
-                customFontFamily = resolveFontFilesForNamedFamily(families.get(i));
-                break;
-            }
-        }
-        boolean customFontApplied = false;
-        if (customFontFamily != null && !customFontFamily.getFamilies().isEmpty()) {
-            FontConfig.FontFamily customFamily = customFontFamily.getFamilies().get(0);
-            for (FontConfig.NamedFamilyList baseFamily : config.getNamedFamilyLists()) {
-                if (!isUiFontFamilyName(baseFamily.getName())) {
-                    continue;
-                }
-                List<FontConfig.FontFamily> fallbackFamilies =
-                        new ArrayList<>(baseFamily.getFamilies().size() + 1);
-                fallbackFamilies.add(customFamily);
-                fallbackFamilies.addAll(baseFamily.getFamilies());
-                mergedFamilies.add(new FontConfig.NamedFamilyList(fallbackFamilies,
-                        baseFamily.getName(), baseFamily.getFallback()));
-                customFontApplied = true;
-            }
-        }
         // When building Typeface, a latter font family definition will override the previous font
         // family definition with the same name. An exception is config.getFontFamilies.get(0),
         // which will be used as a fallback font without being overridden.
         for (int i = 0; i < families.size(); ++i) {
-            if (customFontFamily != null && isCustomFontFamily(families.get(i))) {
-                continue;
-            }
             FontConfig.NamedFamilyList family = resolveFontFilesForNamedFamily(families.get(i));
             if (family != null) {
                 mergedFamilies.add(family);
             }
         }
 
-        if (customFontFamily != null && !customFontApplied) {
-            mergedFamilies.add(customFontFamily);
+        if (includeCustomFont && mCustomFontInfo != null) {
+            prependCustomFont(mergedFamilies, mCustomFontInfo);
         }
 
         if (Flags.insertFontFamily()) {
@@ -1214,6 +1219,33 @@ final class UpdatableFontDir {
                 config.getLocaleFallbackCustomizations(), mLastModifiedMillis, mConfigVersion);
     }
 
+    private static void prependCustomFont(List<FontConfig.NamedFamilyList> families,
+            FontFileInfo customFont) {
+        FontConfig.Font font = new FontConfig.Font(customFont.getFile(), null,
+                customFont.getPostScriptName(),
+                new FontStyle(FontStyle.FONT_WEIGHT_NORMAL, FontStyle.FONT_SLANT_UPRIGHT),
+                0, "", null, FontConfig.Font.VAR_TYPE_AXES_NONE);
+        FontConfig.FontFamily customFamily = new FontConfig.FontFamily(
+                Collections.singletonList(font), LocaleList.getEmptyLocaleList(),
+                FontConfig.FontFamily.VARIANT_DEFAULT);
+        // Resolve from the end: only the last definition for a name is active.
+        ArraySet<String> overridden = new ArraySet<>();
+        for (int i = families.size() - 1; i >= 0; i--) {
+            FontConfig.NamedFamilyList base = families.get(i);
+            if (!isUiFontFamilyName(base.getName()) || !overridden.add(base.getName())) {
+                continue;
+            }
+            List<FontConfig.FontFamily> chain = new ArrayList<>(base.getFamilies().size() + 1);
+            chain.add(customFamily);
+            chain.addAll(base.getFamilies());
+            families.set(i, new FontConfig.NamedFamilyList(chain, base.getName(), base.getFallback()));
+        }
+        if (overridden.isEmpty()) {
+            families.add(new FontConfig.NamedFamilyList(Collections.singletonList(customFamily),
+                    CUSTOM_FONT_FAMILY_NAME, null));
+        }
+    }
+
     @VisibleForTesting
     static boolean isUiFontFamilyName(@Nullable String familyName) {
         if (familyName == null) {
@@ -1236,6 +1268,7 @@ final class UpdatableFontDir {
         } catch (IOException | XmlPullParserException e) {
             // The font config file is missing on the first boot. Just do nothing.
         }
+        normalizeLegacyCustomFont(config);
         return config;
     }
 

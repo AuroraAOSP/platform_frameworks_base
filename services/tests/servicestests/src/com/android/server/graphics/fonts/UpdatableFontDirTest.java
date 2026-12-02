@@ -19,17 +19,23 @@ package com.android.server.graphics.fonts;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import android.annotation.Nullable;
 import android.content.Context;
 import android.graphics.FontListParser;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.fonts.FallbackFontUpdateRequest;
 import android.graphics.fonts.FontFamilyUpdateRequest;
 import android.graphics.fonts.FontManager;
 import android.graphics.fonts.FontStyle;
 import android.graphics.fonts.FontUpdateRequest;
+import android.graphics.fonts.FontVariationAxis;
 import android.graphics.fonts.SystemFonts;
+import android.graphics.text.PositionedGlyphs;
+import android.graphics.text.TextRunShaper;
 import android.os.FileUtils;
 import android.os.LocaleList;
 import android.os.ParcelFileDescriptor;
@@ -491,21 +497,239 @@ public final class UpdatableFontDirTest {
             dir.installCustomFont(fontFd.getFileDescriptor());
         }
         assertThat(dir.getCustomFontName()).isEqualTo("CustomFont");
-        assertThat(dir.getFontFamilyMap()).containsKey("sans-serif");
-        assertThat(getLastFamily(dir.getSystemFontConfig(), "sans-serif").getFontList().get(0)
-                .getPostScriptName()).isEqualTo("CustomFont");
-        File installedFont = dir.getPostScriptMap().get("CustomFont");
-        assertThat(installedFont).isNotNull();
+        FontConfig.Font custom = getLastFamily(dir.getSystemFontConfig(), "sans-serif")
+                .getFontList().get(0);
+        assertThat(custom.getPostScriptName()).isEqualTo("CustomFont");
+        File installedFont = custom.getFile();
+        assertThat(dir.getPostScriptMap()).doesNotContainKey("CustomFont");
 
         dir.loadFontFileMap();
         assertThat(dir.getCustomFontName()).isEqualTo("CustomFont");
-        assertThat(dir.getPostScriptMap()).containsKey("CustomFont");
+        assertThat(getPrimaryFontFile(dir, "sans-serif")).isEqualTo(installedFont);
 
         dir.clearCustomFont();
         assertThat(dir.getCustomFontName()).isNull();
+        assertThat(getPrimaryFontFile(dir, "sans-serif")).isNotEqualTo(installedFont);
+        assertThat(installedFont.isFile()).isTrue();
         dir.loadFontFileMap();
-        assertThat(dir.getPostScriptMap()).doesNotContainKey("CustomFont");
         assertThat(installedFont.getParentFile().exists()).isFalse();
+    }
+
+    @Test
+    public void customFont_malformedFileRetainsDefaultAndCleansStaging() throws Exception {
+        OtfFontFileParser parser = new OtfFontFileParser();
+        UpdatableFontDir dir = new UpdatableFontDir(
+                mUpdatableFontFilesDir, parser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, mConfigSupplier);
+        dir.loadFontFileMap();
+        int originalVersion = dir.getConfigVersion();
+
+        try (ParcelFileDescriptor fd = newFontFile("not a font")) {
+            FontManagerService.SystemFontException exception = assertThrows(
+                    FontManagerService.SystemFontException.class,
+                    () -> dir.installCustomFont(fd.getFileDescriptor()));
+            assertThat(exception.getErrorCode())
+                    .isEqualTo(FontManager.RESULT_ERROR_INVALID_FONT_NAME);
+        }
+
+        assertThat(dir.getCustomFontName()).isNull();
+        assertThat(dir.getConfigVersion()).isEqualTo(originalVersion);
+        assertThat(dir.getPostScriptMap()).isEmpty();
+        assertThat(mUpdatableFontFilesDir.list()).isEmpty();
+    }
+
+    @Test
+    public void customFont_configWriteFailureRetainsDefaultAndCleansStaging() throws Exception {
+        File nonDirectory = new File(mCacheDir, "blocked");
+        assertThat(nonDirectory.createNewFile()).isTrue();
+        UpdatableFontDir dir = new UpdatableFontDir(
+                mUpdatableFontFilesDir, mParser, mFakeFsverityUtil,
+                new File(nonDirectory, "config.xml"), mCurrentTimeSupplier, mConfigSupplier);
+        dir.loadFontFileMap();
+        int originalVersion = dir.getConfigVersion();
+
+        try (ParcelFileDescriptor fd = newFontFile("custom.ttf,1,CustomFont")) {
+            FontManagerService.SystemFontException exception = assertThrows(
+                    FontManagerService.SystemFontException.class,
+                    () -> dir.installCustomFont(fd.getFileDescriptor()));
+            assertThat(exception.getErrorCode())
+                    .isEqualTo(FontManager.RESULT_ERROR_FAILED_UPDATE_CONFIG);
+        }
+
+        assertThat(dir.getCustomFontName()).isNull();
+        assertThat(dir.getConfigVersion()).isEqualTo(originalVersion);
+        assertThat(dir.getPostScriptMap()).isEmpty();
+        assertThat(mUpdatableFontFilesDir.list()).isEmpty();
+    }
+
+    @Test
+    public void customFont_failedReplacementRetainsActiveFontAndCleansStaging() throws Exception {
+        UpdatableFontDir dir = new UpdatableFontDir(
+                mUpdatableFontFilesDir, mParser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, mConfigSupplier);
+        dir.loadFontFileMap();
+        try (ParcelFileDescriptor fd = newFontFile("active.ttf,1,Active")) {
+            dir.installCustomFont(fd.getFileDescriptor());
+        }
+        int activeVersion = dir.getConfigVersion();
+        File activeFont = getPrimaryFontFile(dir, "sans-serif");
+        // A nonempty directory survives AtomicFile's stale-write cleanup but cannot be written.
+        File blockedWrite = new File(mConfigFile.getPath() + ".new");
+        assertThat(blockedWrite.mkdir()).isTrue();
+        assertThat(new File(blockedWrite, "blocker").createNewFile()).isTrue();
+
+        try (ParcelFileDescriptor fd = newFontFile("replacement.ttf,2,Replacement")) {
+            FontManagerService.SystemFontException exception = assertThrows(
+                    FontManagerService.SystemFontException.class,
+                    () -> dir.installCustomFont(fd.getFileDescriptor()));
+            assertThat(exception.getErrorCode())
+                    .isEqualTo(FontManager.RESULT_ERROR_FAILED_UPDATE_CONFIG);
+        }
+
+        assertThat(dir.getCustomFontName()).isEqualTo("Active");
+        assertThat(dir.getConfigVersion()).isEqualTo(activeVersion);
+        assertThat(getPrimaryFontFile(dir, "sans-serif")).isEqualTo(activeFont);
+        assertThat(activeFont.isFile()).isTrue();
+        assertThat(mUpdatableFontFilesDir.listFiles()).asList()
+                .containsExactly(activeFont.getParentFile());
+    }
+
+    @Test
+    public void customFont_samePostScriptNameDoesNotReplaceSignedFont() throws Exception {
+        UpdatableFontDir dir = new UpdatableFontDir(
+                mUpdatableFontFilesDir, mParser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, mConfigSupplier);
+        dir.loadFontFileMap();
+        try (ParcelFileDescriptor fd = newFontFile("signed.ttf,1,SharedFont")) {
+            dir.update(List.of(
+                    new FontUpdateRequest(fd, GOOD_SIGNATURE.getBytes(StandardCharsets.UTF_8)),
+                    newAddFontFamilyRequest("<family name=\"serif\">"
+                            + "<font>SharedFont.ttf</font></family>")));
+        }
+        File signed = dir.getPostScriptMap().get("SharedFont");
+        assertThat(signed).isNotNull();
+        assertThat(getPrimaryFontFile(dir, "serif")).isEqualTo(signed);
+
+        try (ParcelFileDescriptor fd = newFontFile("custom-first.ttf,2,SharedFont")) {
+            dir.installCustomFont(fd.getFileDescriptor());
+        }
+        File first = getPrimaryFontFile(dir, "sans-serif");
+        assertThat(first).isNotEqualTo(signed);
+        assertThat(dir.getPostScriptMap().get("SharedFont")).isEqualTo(signed);
+        assertThat(getPrimaryFontFile(dir, "serif")).isEqualTo(signed);
+
+        try (ParcelFileDescriptor fd = newFontFile("custom-second.ttf,3,SharedFont")) {
+            dir.installCustomFont(fd.getFileDescriptor());
+        }
+        File second = getPrimaryFontFile(dir, "sans-serif");
+        assertThat(second).isNotEqualTo(first);
+        assertThat(second).isNotEqualTo(signed);
+        assertThat(first.isFile()).isTrue();
+
+        UpdatableFontDir restarted = new UpdatableFontDir(
+                mUpdatableFontFilesDir, mParser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, mConfigSupplier);
+        restarted.loadFontFileMap();
+        assertThat(restarted.getCustomFontName()).isEqualTo("SharedFont");
+        assertThat(getPrimaryFontFile(restarted, "sans-serif")).isEqualTo(second);
+        assertThat(getPrimaryFontFile(restarted, "serif")).isEqualTo(signed);
+        assertThat(restarted.getPostScriptMap().get("SharedFont")).isEqualTo(signed);
+        assertThat(first.exists()).isFalse();
+
+        restarted.clearCustomFont();
+        assertThat(restarted.getCustomFontName()).isNull();
+        assertThat(getPrimaryFontFile(restarted, "sans-serif")).isNotEqualTo(second);
+        assertThat(second.isFile()).isTrue();
+        restarted.loadFontFileMap();
+        assertThat(second.exists()).isFalse();
+        assertThat(getPrimaryFontFile(restarted, "serif")).isEqualTo(signed);
+        assertThat(signed.isFile()).isTrue();
+    }
+
+    @Test
+    public void customFont_switchesAndPreservesVariableAndChineseFallback() throws Exception {
+        OtfFontFileParser parser = new OtfFontFileParser();
+        FontConfig baseConfig = mConfigSupplier.apply(Collections.emptyMap());
+        // Use the preinstalled fonts as input fixtures, not as PostScript-name replacements.
+        Function<Map<String, File>, FontConfig> configSupplier = unused -> baseConfig;
+        UpdatableFontDir dir = new UpdatableFontDir(
+                mUpdatableFontFilesDir, parser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, configSupplier);
+        dir.loadFontFileMap();
+        Paint paint = new Paint();
+        paint.setTextSize(64);
+        paint.setTextLocale(Locale.SIMPLIFIED_CHINESE);
+        paint.setTypeface(buildSansSerif(dir));
+        File defaultLatin = getGlyphFont(paint, "A");
+        File defaultChinese = getGlyphFont(paint, "\u4e2d");
+
+        File serif = new File("/system/fonts/NotoSerif-Regular.ttf");
+        try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(serif,
+                ParcelFileDescriptor.MODE_READ_ONLY)) {
+            dir.installCustomFont(fd.getFileDescriptor());
+        }
+        File installedSerif = getPrimaryFontFile(dir, "sans-serif");
+        assertThat(installedSerif).isNotEqualTo(defaultLatin);
+        paint.setTypeface(buildSansSerif(dir));
+        assertThat(getGlyphFont(paint, "A")).isEqualTo(installedSerif);
+        assertThat(getGlyphFont(paint, "5")).isEqualTo(installedSerif);
+        assertThat(getGlyphFont(paint, "\u4e2d")).isEqualTo(defaultChinese);
+
+        File variable = new File("/system/fonts/Roboto-Regular.ttf");
+        String variableName = parser.getPostScriptName(variable);
+        try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(variable,
+                ParcelFileDescriptor.MODE_READ_ONLY)) {
+            dir.installCustomFont(fd.getFileDescriptor());
+        }
+        File installedVariable = getPrimaryFontFile(dir, "sans-serif");
+        assertThat(installedVariable).isNotEqualTo(installedSerif);
+        assertThat(installedVariable).isNotEqualTo(defaultLatin);
+
+        UpdatableFontDir reloaded = new UpdatableFontDir(
+                mUpdatableFontFilesDir, parser, mFakeFsverityUtil,
+                mConfigFile, mCurrentTimeSupplier, configSupplier);
+        reloaded.loadFontFileMap();
+        assertThat(reloaded.getCustomFontName()).isEqualTo(variableName);
+        assertThat(installedSerif.exists()).isFalse();
+        Typeface variableTypeface = buildSansSerif(reloaded);
+        paint.setTypeface(variableTypeface);
+        assertThat(getGlyphFont(paint, "A")).isEqualTo(installedVariable);
+        assertThat(getGlyphFont(paint, "5")).isEqualTo(installedVariable);
+        assertThat(getGlyphFont(paint, "\u4e2d")).isEqualTo(defaultChinese);
+        float defaultWidth = paint.measureText("ABC123");
+        paint.setTypeface(Typeface.createFromTypefaceWithVariation(variableTypeface,
+                List.of(new FontVariationAxis("wdth", 75))));
+        assertThat(paint.measureText("ABC123")).isLessThan(defaultWidth);
+
+        reloaded.clearCustomFont();
+        dir.loadFontFileMap();
+        assertThat(dir.getCustomFontName()).isNull();
+        assertThat(installedVariable.exists()).isFalse();
+        paint.setTypeface(buildSansSerif(dir));
+        assertThat(getGlyphFont(paint, "A")).isEqualTo(defaultLatin);
+        assertThat(getGlyphFont(paint, "\u4e2d")).isEqualTo(defaultChinese);
+    }
+
+    private static File getPrimaryFontFile(UpdatableFontDir dir, String family) {
+        return getLastFamily(dir.getSystemFontConfig(), family).getFontList().get(0).getFile();
+    }
+
+    private static Typeface buildSansSerif(UpdatableFontDir dir) {
+        FontConfig config = dir.getSystemFontConfig();
+        Typeface typeface = SystemFonts.buildSystemTypefaces(config,
+                SystemFonts.buildSystemFallback(config)).get("sans-serif");
+        assertThat(typeface).isNotNull();
+        return typeface;
+    }
+
+    private static File getGlyphFont(Paint paint, String character) {
+        PositionedGlyphs glyphs = TextRunShaper.shapeTextRun(character, 0, character.length(),
+                0, character.length(), 0, 0, false, paint);
+        assertThat(glyphs.glyphCount()).isEqualTo(1);
+        assertThat(glyphs.getGlyphId(0)).isNotEqualTo(0);
+        File font = glyphs.getFont(0).getFile();
+        assertThat(font).isNotNull();
+        return font;
     }
 
     @Test

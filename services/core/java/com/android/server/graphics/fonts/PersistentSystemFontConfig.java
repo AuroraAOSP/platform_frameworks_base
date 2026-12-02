@@ -17,6 +17,7 @@
 package com.android.server.graphics.fonts;
 
 import android.annotation.NonNull;
+import android.annotation.Nullable;
 import android.graphics.fonts.FontUpdateRequest;
 import android.text.TextUtils;
 import android.util.ArraySet;
@@ -42,6 +43,7 @@ import java.util.Set;
     private static final String TAG_ROOT = "fontConfig";
     private static final String TAG_LAST_MODIFIED_DATE = "lastModifiedDate";
     private static final String TAG_UPDATED_FONT_DIR = "updatedFontDir";
+    private static final String TAG_CUSTOM_FONT_DIR = "customFontDir";
     private static final String TAG_FAMILY = "family";
     private static final String TAG_FALLBACK_CHAIN = "fallback-chain";
     private static final String ATTR_VALUE = "value";
@@ -54,6 +56,7 @@ import java.util.Set;
 
     /* package */ static class Config {
         public long lastModifiedMillis;
+        @Nullable public String customFontDir;
         public final Set<String> updatedFontDirs = new ArraySet<>();
         public final List<FontUpdateRequest.Family> fontFamilies = new ArrayList<>();
         public final List<PrioritizedFamily> prioritizedFamilyList = new ArrayList<>();
@@ -85,6 +88,9 @@ import java.util.Set;
                         break;
                     case TAG_UPDATED_FONT_DIR:
                         out.updatedFontDirs.add(getAttribute(parser, ATTR_VALUE));
+                        break;
+                    case TAG_CUSTOM_FONT_DIR:
+                        out.customFontDir = getAttribute(parser, ATTR_VALUE);
                         break;
                     case TAG_FAMILY:
                         // updatableFontMap is not ready here. We get the base file names by passing
@@ -125,6 +131,11 @@ import java.util.Set;
         out.startTag(null, TAG_LAST_MODIFIED_DATE);
         out.attribute(null, ATTR_VALUE, Long.toString(config.lastModifiedMillis));
         out.endTag(null, TAG_LAST_MODIFIED_DATE);
+        if (config.customFontDir != null) {
+            out.startTag(null, TAG_CUSTOM_FONT_DIR);
+            out.attribute(null, ATTR_VALUE, config.customFontDir);
+            out.endTag(null, TAG_CUSTOM_FONT_DIR);
+        }
         for (String dir : config.updatedFontDirs) {
             out.startTag(null, TAG_UPDATED_FONT_DIR);
             out.attribute(null, ATTR_VALUE, dir);
