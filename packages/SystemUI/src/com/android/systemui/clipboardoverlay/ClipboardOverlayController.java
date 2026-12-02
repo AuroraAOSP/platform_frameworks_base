@@ -69,7 +69,6 @@ import com.android.systemui.plugins.ActivityStarter;
 import com.android.systemui.res.R;
 import com.android.systemui.screenshot.TimeoutHandler;
 import com.android.systemui.settings.UserTracker;
-import com.android.systemui.statusbar.policy.FlashlightController;
 
 import kotlin.Unit;
 
@@ -111,7 +110,7 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
     private final ActivityStarter mActivityStarter;
     private final UserTracker mUserTracker;
     private final IStatusBarService mStatusBarService;
-    private final FlashlightController mFlashlightController;
+    private Runnable mTurnOffTorch;
 
 
     private final ClipboardOverlayView mView;
@@ -169,7 +168,6 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
             ClipboardIndicationProvider clipboardIndicationProvider,
             UiEventLogger uiEventLogger,
             IStatusBarService statusBarService,
-            FlashlightController flashlightController,
             IntentCreator intentCreator) {
         mContext = context;
         mBroadcastDispatcher = broadcastDispatcher;
@@ -180,7 +178,6 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
         mActivityStarter = activityStarter;
         mUserTracker = userTracker;
         mStatusBarService = statusBarService;
-        mFlashlightController = flashlightController;
 
         mClipboardLogger = new ClipboardLogger(uiEventLogger);
         mIntentCreator = intentCreator;
@@ -336,7 +333,8 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
         mOnUiUpdate = null;
     }
 
-    public void setTorchSuggestion() {
+    public void setTorchSuggestion(Runnable turnOffTorch) {
+        mTurnOffTorch = turnOffTorch;
         OverlayMode previousMode = mOverlayMode;
         mOverlayMode = OverlayMode.TORCH_SUGGESTION;
         mClipboardModel = null;
@@ -500,10 +498,7 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
                 null,
                 mContext.getString(R.string.uwu_torch_suggestion_chip_content_description),
                 true,
-                () -> {
-                    mFlashlightController.setFlashlight(false);
-                    finish(CLIPBOARD_OVERLAY_ACTION_TAPPED);
-                });
+                mTurnOffTorch);
         onViewReady.run();
     }
 
