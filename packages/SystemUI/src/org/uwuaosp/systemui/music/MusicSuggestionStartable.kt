@@ -27,7 +27,6 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.settings.UserTracker
-import com.android.systemui.util.kotlin.pairwise
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +59,11 @@ constructor(
     }
 
     private data class Config(val enabled: Boolean, val packageName: String)
-    private data class SuggestionState(val showable: Boolean, val packageName: String)
+    private data class SuggestionState(
+        val connected: Boolean,
+        val showable: Boolean,
+        val packageName: String,
+    )
 
     private var overlay: ClipboardOverlayController? = null
     private var autoDismissJob: Job? = null
@@ -75,6 +78,7 @@ constructor(
 
     override fun start() {
         scope.launch {
+            var shownForConnection = false
             combine(
                 deviceRepository.isHeadsetConnected,
                 config,
@@ -82,6 +86,7 @@ constructor(
                 keyguardInteractor.isKeyguardShowing,
             ) { connected, currentConfig, isUnlocked, isKeyguardShowing ->
                 SuggestionState(
+                    connected = connected,
                     showable =
                         connected &&
                             currentConfig.enabled &&
@@ -90,24 +95,26 @@ constructor(
                             !isKeyguardShowing,
                     packageName = currentConfig.packageName,
                 )
-            }.pairwise(initialValue = SuggestionState(showable = false, packageName = ""))
-                .collect { (oldState, newState) ->
-                    if (!newState.showable) {
-                        cancelAutoDismiss()
-                        overlay?.dismissSuggestion()
-                    } else if (!oldState.showable || oldState.packageName != newState.packageName) {
-                        maybeShowSuggestion(newState.packageName)
-                    }
+            }.collect { state ->
+                if (!state.connected) {
+                    shownForConnection = false
                 }
+                if (!state.showable) {
+                    cancelAutoDismiss()
+                    overlay?.dismissSuggestion()
+                } else if (!shownForConnection) {
+                    shownForConnection = maybeShowSuggestion(state.packageName)
+                }
+            }
         }
     }
 
-    private fun maybeShowSuggestion(packageName: String) {
+    private fun maybeShowSuggestion(packageName: String): Boolean {
         if (packageName.isBlank() || !isUserSetupComplete()) {
-            return
+            return false
         }
-        val launchIntent = createLaunchIntent(packageName) ?: return
-        val icon = createAppIcon(packageName) ?: return
+        val launchIntent = createLaunchIntent(packageName) ?: return false
+        val icon = createAppIcon(packageName) ?: return false
         if (overlay == null) {
             overlay =
                 overlayProvider.get().also {
@@ -123,6 +130,7 @@ constructor(
             launchIntent,
         )
         scheduleAutoDismiss()
+        return true
     }
 
     private fun scheduleAutoDismiss() {
