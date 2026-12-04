@@ -17,6 +17,7 @@
 package com.android.settingslib.bluetooth.devicesettings.data.repository
 
 import android.content.Context
+import android.os.Bundle
 import android.text.TextUtils
 import com.android.settingslib.R
 import com.android.settingslib.bluetooth.CachedBluetoothDevice
@@ -253,7 +254,11 @@ class DeviceSettingRepositoryImpl(
     }
 
     private fun ToggleInfo.toModel(): ToggleModel =
-        ToggleModel(label, DeviceSettingIcon.BitmapIcon(icon))
+        ToggleModel(
+            label,
+            DeviceSettingIcon.BitmapIcon(icon),
+            extras.takeUnless { it.isEmpty } ?: Bundle.EMPTY,
+        )
 
     private fun com.android.settingslib.bluetooth.devicesettings.DeviceSettingIcon.toModel(): DeviceSettingIcon? {
         val bitmapIcon = customizedIcon

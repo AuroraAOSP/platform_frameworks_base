@@ -19,6 +19,7 @@ package com.android.settingslib.bluetooth.devicesettings.shared.model
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Bundle
 import androidx.annotation.DrawableRes
 import com.android.settingslib.bluetooth.CachedBluetoothDevice
 import com.android.settingslib.bluetooth.devicesettings.DeviceSettingId
@@ -86,7 +87,11 @@ sealed interface DeviceSettingModel {
 }
 
 /** Models a toggle in [DeviceSettingModel.MultiTogglePreference]. */
-data class ToggleModel(val label: String, val icon: DeviceSettingIcon)
+data class ToggleModel(
+    val label: String,
+    val icon: DeviceSettingIcon,
+    val extras: Bundle = Bundle.EMPTY,
+)
 
 /** Models a button in [DeviceSettingModel.BannerPreference]. */
 data class ButtonModel(val label: String, val action: DeviceSettingActionModel?)
