@@ -125,6 +125,12 @@ public class WindowConfiguration implements Parcelable, Comparable<WindowConfigu
     public static final int WINDOWING_MODE_FREEFORM = 5;
     /** Generic multi-window with no presentation attribution from the window manager. */
     public static final int WINDOWING_MODE_MULTI_WINDOW = 6;
+    /**
+     * Moment is a temporary space that lets users interact with another app without leaving the
+     * current experience.
+     */
+    @Hide
+    public static final int WINDOWING_MODE_MOMENT = 110;
 
     @Hide
     @IntDef(prefix = { "WINDOWING_MODE_" }, value = {
@@ -133,6 +139,7 @@ public class WindowConfiguration implements Parcelable, Comparable<WindowConfigu
             WINDOWING_MODE_MULTI_WINDOW,
             WINDOWING_MODE_PINNED,
             WINDOWING_MODE_FREEFORM,
+            WINDOWING_MODE_MOMENT,
     })
     @Retention(RetentionPolicy.SOURCE)
     public @interface WindowingMode {
@@ -840,17 +847,29 @@ public class WindowConfiguration implements Parcelable, Comparable<WindowConfigu
 
     /** Returns true if the windowingMode represents a floating window. */
     public static boolean isFloating(@WindowingMode int windowingMode) {
-        return windowingMode == WINDOWING_MODE_FREEFORM || windowingMode == WINDOWING_MODE_PINNED;
+        return windowingMode == WINDOWING_MODE_FREEFORM || windowingMode == WINDOWING_MODE_PINNED
+                || windowingMode == WINDOWING_MODE_MOMENT;
+    }
+
+    @Hide
+    public boolean isMomentWindowingMode() {
+        return isMomentWindowingMode(mWindowingMode);
+    }
+
+    @Hide
+    public static boolean isMomentWindowingMode(@WindowingMode int windowingMode) {
+        return windowingMode == WINDOWING_MODE_MOMENT;
     }
 
     /**
-     * Returns {@code true} if the windowingMode represents a window in multi-window mode.
-     * I.e. sharing the screen with another activity.
+     * Returns whether the windowing mode should be reported as multi-window to applications.
+     * Moment uses its own bounded layout without exposing the multi-window compatibility state.
      */
     @Hide
     public static boolean inMultiWindowMode(@WindowingMode int windowingMode) {
         return windowingMode != WINDOWING_MODE_FULLSCREEN
-                && windowingMode != WINDOWING_MODE_UNDEFINED;
+                && windowingMode != WINDOWING_MODE_UNDEFINED
+                && windowingMode != WINDOWING_MODE_MOMENT;
     }
 
     /**
@@ -931,6 +950,7 @@ public class WindowConfiguration implements Parcelable, Comparable<WindowConfigu
             case WINDOWING_MODE_MULTI_WINDOW: return "multi-window";
             case WINDOWING_MODE_PINNED: return "pinned";
             case WINDOWING_MODE_FREEFORM: return "freeform";
+            case WINDOWING_MODE_MOMENT: return "moment";
             default: return String.valueOf(windowingMode);
         }
     }

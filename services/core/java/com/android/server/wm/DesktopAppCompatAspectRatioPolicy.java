@@ -173,7 +173,7 @@ public class DesktopAppCompatAspectRatioPolicy {
     private boolean isDefaultMultiWindowLetterboxAspectRatioDesired(@NonNull Task task) {
         final DisplayContent dc = task.mDisplayContent;
         final int windowingMode = task.getDisplayArea().getWindowingMode();
-        return WindowConfiguration.inMultiWindowMode(windowingMode)
+        return ConfigurationContainer.inMultiWindowMode(windowingMode)
                 && dc != null && !dc.getIgnoreOrientationRequest();
     }
 

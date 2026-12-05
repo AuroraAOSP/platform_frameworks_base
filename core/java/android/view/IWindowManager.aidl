@@ -1240,4 +1240,13 @@ interface IWindowManager
      */
     @EnforcePermission("STATUS_BAR_SERVICE")
     boolean isSensitiveContentProtectionEnabled(int displayId);
+
+    /** Handles the Moment action for a double tap on the gestural navigation handle. */
+    @EnforcePermission("STATUS_BAR")
+    boolean handleMomentNavHandleDoubleTap(int taskId);
+
+    /** Trusted navigation clients may query and commit a fullscreen-to-Compact handoff. */
+    boolean canEnterMomentCompact(int taskId, int displayId);
+    boolean enterMomentCompact(int taskId, int displayId, in Rect handoffBounds,
+            IRemoteCallback readyCallback);
 }

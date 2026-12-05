@@ -33,6 +33,8 @@ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.AppOpsManager.OP_SYSTEM_ALERT_WINDOW;
 import static android.app.StatusBarManager.DISABLE_MASK;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
+import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.admin.DevicePolicyManager.ACTION_DEVICE_POLICY_MANAGER_STATE_CHANGED;
 import static android.content.pm.PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT;
 import static android.content.pm.PackageManager.FEATURE_PC;
@@ -211,6 +213,7 @@ import android.os.Handler;
 import android.os.HandlerExecutor;
 import android.os.IBinder;
 import android.os.InputConfig;
+import android.os.IRemoteCallback;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Parcel;
@@ -800,6 +803,7 @@ public class WindowManagerService extends IWindowManager.Stub
 
     final TaskSnapshotController mTaskSnapshotController;
     final SnapshotController mSnapshotController;
+    final MomentController mMomentController;
 
     final BlurController mBlurController;
     final TaskFpsCallbackController mTaskFpsCallbackController;
@@ -862,6 +866,8 @@ public class WindowManagerService extends IWindowManager.Stub
                 Settings.Secure.getUriFor(Settings.Secure.DISABLE_SECURE_WINDOWS);
         private final Uri mMagnifyImeEnabledUri = Settings.Secure.getUriFor(
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MAGNIFY_NAV_AND_IME);
+        private final Uri mMomentEnabledUri =
+                Settings.Secure.getUriFor(Settings.Secure.MOMENT_ENABLED);
         private final Uri mPolicyControlUri =
                 Settings.Global.getUriFor(Settings.Global.POLICY_CONTROL);
         private final Uri mForceDesktopModeOnExternalDisplaysUri = Settings.Global.getUriFor(
@@ -895,6 +901,8 @@ public class WindowManagerService extends IWindowManager.Stub
             resolver.registerContentObserver(mDisableSecureWindowsUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mMagnifyImeEnabledUri, false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(mMomentEnabledUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mPolicyControlUri, false, this, UserHandle.USER_ALL);
             if (DesktopModeHelper.isDesktopExperienceDevOptionSupported(mContext)) {
@@ -961,6 +969,11 @@ public class WindowManagerService extends IWindowManager.Stub
                 updateMagnifyIme();
             }
 
+            if (mMomentEnabledUri.equals(uri)) {
+                updateMomentEnabled();
+                return;
+            }
+
             if (mDevelopmentOverrideDesktopExperienceUri.equals(uri)) {
                 updateDevelopmentOverrideDesktopExperience();
                 return;
@@ -986,6 +999,7 @@ public class WindowManagerService extends IWindowManager.Stub
             updateMaximumObscuringOpacityForTouch();
             updateDisableSecureWindows();
             updateMagnifyIme();
+            updateMomentEnabled();
         }
 
         void updateMaximumObscuringOpacityForTouch() {
@@ -1109,6 +1123,13 @@ public class WindowManagerService extends IWindowManager.Stub
             synchronized (mGlobalLock) {
                 mMagnifyIme = enabledMagnifyIme;
             }
+        }
+
+        void updateMomentEnabled() {
+            final boolean enabled = Settings.Secure.getIntForUser(
+                    mContext.getContentResolver(), Settings.Secure.MOMENT_ENABLED, 0,
+                    mCurrentUserId) != 0;
+            mMomentController.setEnabledFromSettings(enabled);
         }
     }
 
@@ -1438,6 +1459,7 @@ public class WindowManagerService extends IWindowManager.Stub
         mWindowPlacerLocked = new WindowSurfacePlacer(this);
         mSnapshotController = new SnapshotController(this);
         mTaskSnapshotController = mSnapshotController.mTaskSnapshotController;
+        mMomentController = new MomentController(this);
 
         mWindowTracing = WindowTracing.createDefaultAndStartLooper(this,
                 Choreographer.getInstance());
@@ -1561,6 +1583,7 @@ public class WindowManagerService extends IWindowManager.Stub
         mLatencyTracker = LatencyTracker.getInstance(context);
 
         mSettingsObserver = new SettingsObserver();
+        mSettingsObserver.updateMomentEnabled();
 
         mSurfaceAnimationRunner = new SurfaceAnimationRunner(mTransactionFactory,
                 mPowerManagerInternal);
@@ -4205,6 +4228,7 @@ public class WindowManagerService extends IWindowManager.Stub
             // This call is crucial on user switch to ensure the Magnify IME state
             // is correctly re-evaluated and applied for the new user.
             mSettingsObserver.updateMagnifyIme();
+            mSettingsObserver.updateMomentEnabled();
         }
     }
 
@@ -7223,6 +7247,76 @@ public class WindowManagerService extends IWindowManager.Stub
     }
 
     @Override
+    @EnforcePermission(android.Manifest.permission.STATUS_BAR)
+    public boolean handleMomentNavHandleDoubleTap(int taskId) {
+        handleMomentNavHandleDoubleTap_enforcePermission();
+        final int userId = mCurrentUserId;
+        if (!mMomentController.isEnabledForUser(userId)
+                || Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        Settings.Secure.MOMENT_NAV_HANDLE_DOUBLE_TAP_ENABLED, 1, userId) == 0) {
+            return false;
+        }
+        synchronized (mGlobalLock) {
+            Task task = mRoot.anyTaskForId(taskId);
+            if (task != null && task.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+                final DisplayContent display = task.getDisplayContent();
+                task = display == null ? null : display.getTask(candidate -> candidate.isRootTask()
+                        && candidate.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
+                        && candidate.isVisibleRequested()
+                        && (candidate.isActivityTypeStandard() || candidate.isActivityTypeHome()));
+            }
+            // The Home action requires MomentArc, which is not part of the WM integration.
+            if (task == null || task.isActivityTypeHome() || mPolicy.isKeyguardLocked()) {
+                return false;
+            }
+            try {
+                mMomentController.convertTaskToCompact(task.mTaskId, task.getDisplayId(), null);
+                return true;
+            } catch (IllegalStateException e) {
+                Slog.d("MomentNavHandle", "Unable to handle double tap: " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
+    private void enforceMomentNavigationCaller() {
+        if (!mAtmService.isCallerRecents(Binder.getCallingUid())) {
+            mContext.enforceCallingOrSelfPermission(android.Manifest.permission.STATUS_BAR,
+                    "Moment navigation requires the recents component or STATUS_BAR");
+        }
+    }
+
+    @Override
+    public boolean canEnterMomentCompact(int taskId, int displayId) {
+        enforceMomentNavigationCaller();
+        synchronized (mGlobalLock) {
+            return !mPolicy.isKeyguardLocked()
+                    && mMomentController.canConvertTaskToCompact(taskId, displayId);
+        }
+    }
+
+    @Override
+    public boolean enterMomentCompact(int taskId, int displayId, Rect handoffBounds,
+            IRemoteCallback readyCallback) {
+        enforceMomentNavigationCaller();
+        synchronized (mGlobalLock) {
+            if (mPolicy.isKeyguardLocked()
+                    || !mMomentController.canConvertTaskToCompact(taskId, displayId)) {
+                return false;
+            }
+            try {
+                mMomentController.setCompactReadyCallback(taskId, readyCallback);
+                mMomentController.convertTaskToCompact(taskId, displayId, handoffBounds);
+                return true;
+            } catch (IllegalStateException e) {
+                mMomentController.setCompactReadyCallback(taskId, null);
+                Slog.d("Moment", "Rejected Compact handoff: " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
+    @Override
     public InputChannel createInputConsumer(IBinder token, String name, int displayId) {
         if (!mAtmService.isCallerRecents(Binder.getCallingUid())
                 && mContext.checkCallingOrSelfPermission(INPUT_CONSUMER) != PERMISSION_GRANTED) {
@@ -8535,6 +8629,11 @@ public class WindowManagerService extends IWindowManager.Stub
             final WindowState w = mWindowMap.get(token);
             if (w == null || w != w.mDisplayContent.getDisplayPolicy().getNotificationShade()) {
                 return;
+            }
+            final DisplayContent displayContent = w.mDisplayContent;
+            if (displayContent.getDisplayPolicy()
+                    .setNotificationShadeExpandedFromWindow(expanded)) {
+                mMomentController.onNotificationShadeExpandedLocked(displayContent, expanded);
             }
             final WindowProcessController topApp = mAtmService.mTopApp;
             // Demotes the priority of top app if notification shade is expanded to occlude the app.
@@ -10175,6 +10274,10 @@ public class WindowManagerService extends IWindowManager.Stub
     private boolean shouldDelayTouchOutside(InputTarget t) {
         final ActivityRecord activity = t.getActivityRecord();
         final Task task = activity != null ? activity.getTask() : null;
+        final ActivityRecord focusedActivity = mFocusedInputTarget != null
+                ? mFocusedInputTarget.getActivityRecord() : null;
+        final Task focusedTask = focusedActivity != null ? focusedActivity.getTask() : null;
+        final Task focusedRootTask = focusedTask != null ? focusedTask.getRootTask() : null;
 
         final boolean isInputTargetNotFocused =
                 mFocusedInputTarget != t && mFocusedInputTarget != null;
@@ -10196,10 +10299,11 @@ public class WindowManagerService extends IWindowManager.Stub
         final boolean shouldDelayTouchForFreeform =
                 task != null && task.getWindowingMode() == WINDOWING_MODE_FREEFORM;
 
+        final boolean shouldDelayTouchForMoment = focusedRootTask != null
+                && focusedRootTask.getWindowingMode() == WINDOWING_MODE_MOMENT;
+
         // Delay handling the touch-outside event if we are touching Home while an app window
         // is focused, to prevent shifting focus to Home during back gesture.
-        final ActivityRecord focusedActivity = mFocusedInputTarget.getActivityRecord();
-        final Task focusedTask = focusedActivity != null ? focusedActivity.getTask() : null;
         final boolean shouldDelayTouchForHome =
                 com.android.window.flags.Flags.focusLauncherBehind()
                 && task != null && task.isActivityTypeHome()
@@ -10207,7 +10311,7 @@ public class WindowManagerService extends IWindowManager.Stub
 
         // If none of the above cases are true, handle the touch-outside event directly.
         return shouldDelayTouchForEmbeddedActivity || shouldDelayTouchForFreeform
-                || shouldDelayTouchForHome;
+                || shouldDelayTouchForHome || shouldDelayTouchForMoment;
     }
 
     private void handlePointerDownOutsideFocus(InputTarget t, InputTarget focusedInputTarget) {
@@ -10254,6 +10358,18 @@ public class WindowManagerService extends IWindowManager.Stub
         if (task == null) {
             return;
         }
+        final WindowState curFocusedWindow = getFocusedWindow();
+        final Task focusedTask = curFocusedWindow != null ? curFocusedWindow.getTask() : null;
+        if (SystemProperties.getBoolean("persist.debug.wm.moment", false)) {
+            Slog.d("Moment", "handleTaskFocusChange task=" + task
+                    + " taskMode=" + task.getWindowingMode()
+                    + " taskActivityType=" + task.getActivityType()
+                    + " touched=" + touchedActivity
+                    + " currentFocus=" + curFocusedWindow
+                    + " focusedTask=" + focusedTask
+                    + " focusedTaskMode="
+                    + (focusedTask != null ? focusedTask.getWindowingMode() : "null"));
+        }
 
         // We ignore root home task since we don't want root home task to move to front when
         // touched. Specifically, in freeform we don't want tapping on home to cause the freeform
@@ -10261,7 +10377,6 @@ public class WindowManagerService extends IWindowManager.Stub
         if (task.isActivityTypeHome()) {
             // Only ignore root home task if the requested focus home Task is in the same
             // TaskDisplayArea or RootDisplayArea as the current focus window or focused app.
-            final WindowState curFocusedWindow = getFocusedWindow();
             DisplayArea commonParent = null;
 
             if (curFocusedWindow != null) {
@@ -10275,7 +10390,9 @@ public class WindowManagerService extends IWindowManager.Stub
                 }
             }
 
-            if (commonParent != null && task.isDescendantOf(commonParent)) {
+            if (commonParent != null && task.isDescendantOf(commonParent)
+                    && (focusedTask == null
+                            || focusedTask.getWindowingMode() != WINDOWING_MODE_MOMENT)) {
                 if (Flags.focusLauncherBehind()) {
                     ProtoLog.i(WM_DEBUG_FOCUS_LIGHT, "Setting focus to home");
                     commonParent.getDisplayContent().setFocusedApp(touchedActivity);

@@ -3439,7 +3439,7 @@ final class ActivityRecord extends WindowToken {
         final boolean supportsMultiWindow = task != null
                 ? task.supportsMultiWindow() || supportsMultiWindow()
                 : supportsMultiWindow();
-        if (WindowConfiguration.inMultiWindowMode(windowingMode) && supportsMultiWindow
+        if (ConfigurationContainer.inMultiWindowMode(windowingMode) && supportsMultiWindow
                 && !mAtmService.mForceResizableActivities) {
             // The non resizable app will be letterboxed instead of being forced resizable.
             return false;
@@ -8036,7 +8036,12 @@ final class ActivityRecord extends WindowToken {
         } else if (inMultiWindowMode() && !isFixedOrientationLetterboxAllowed) {
             // We ignore activities' requested orientation in multi-window modes. They may be
             // taken into consideration in resolveFixedOrientationConfiguration call above.
-            resolvedConfig.orientation = Configuration.ORIENTATION_UNDEFINED;
+            // Moment resolves requests by resizing the task rather than rotating the display.
+            // Keep each activity's orientation consistent with that task, including activities
+            // below the one currently defining its orientation.
+            resolvedConfig.orientation = WindowConfiguration.isMomentWindowingMode(
+                    parentWindowingMode) ? newParentConfiguration.orientation
+                    : Configuration.ORIENTATION_UNDEFINED;
             // If the activity has requested override bounds, the configuration needs to be
             // computed accordingly.
             if (!matchParentBounds()) {

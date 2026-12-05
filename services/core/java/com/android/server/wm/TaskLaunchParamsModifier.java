@@ -18,6 +18,7 @@ package com.android.server.wm;
 
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
@@ -237,14 +238,15 @@ class TaskLaunchParamsModifier extends DefaultLaunchParamsModifier {
             } else {
                 appendLog("empty-window-layout");
             }
-        } else if (launchMode == WINDOWING_MODE_MULTI_WINDOW
+        } else if ((launchMode == WINDOWING_MODE_MULTI_WINDOW
+                || launchMode == WINDOWING_MODE_MOMENT)
                 && options != null && options.getLaunchBounds() != null) {
             // TODO: Investigate whether we can migrate this clause to the
             //  |canApplyBoundsFromActivityOptions| case above.
             outParams.mBounds.set(options.getLaunchBounds());
             outParams.mBoundsSet = true;
             hasInitialBounds = true;
-            appendLog("multiwindow-activity-options-bounds=" + outParams.mBounds);
+            appendLog("windowing-mode-activity-options-bounds=" + outParams.mBounds);
         }
 
         // STEP 2.2: Check if previous modifier or the controller (referred as "callers" below) has
@@ -475,10 +477,12 @@ class TaskLaunchParamsModifier extends DefaultLaunchParamsModifier {
             return false;
         }
 
-        // Only fullscreen and freeform sources are allowed to inherit their windowing mode.
+        // Only fullscreen, freeform, and Moment sources are allowed to inherit their windowing
+        // mode.
         final int sourceWindowingMode = source.getTask().getWindowingMode();
         if (sourceWindowingMode != WINDOWING_MODE_FULLSCREEN
-                && sourceWindowingMode != WINDOWING_MODE_FREEFORM) {
+                && sourceWindowingMode != WINDOWING_MODE_FREEFORM
+                && sourceWindowingMode != WINDOWING_MODE_MOMENT) {
             return false;
         }
 

@@ -666,6 +666,36 @@ public class ActivityRecordTests extends WindowTestsBase {
     }
 
     @Test
+    public void testMomentOrientationChangesTaskWithoutRotatingDisplay() {
+        final ActivityRecord activity = createActivityWithTask();
+        final Task task = activity.getTask();
+        task.setWindowingMode(android.app.WindowConfiguration.WINDOWING_MODE_MOMENT);
+        final int displayRotation = task.getDisplayContent().getRotation();
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        mWm.mMomentController.onActivityOrientationChanged(activity);
+
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        assertTrue(task.getBounds().width() > task.getBounds().height());
+        assertEquals(ORIENTATION_LANDSCAPE, activity.getConfiguration().orientation);
+        assertEquals(displayRotation, task.getDisplayContent().getRotation());
+
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        assertTrue(task.getBounds().width() < task.getBounds().height());
+        assertEquals(ORIENTATION_PORTRAIT, activity.getConfiguration().orientation);
+        assertEquals(displayRotation, task.getDisplayContent().getRotation());
+    }
+
+    @Test
+    public void testMomentDoesNotFreezeFullscreenSizeCompatInsets() {
+        final ActivityRecord activity = createActivityWithTask();
+        activity.info.resizeMode = ActivityInfo.RESIZE_MODE_UNRESIZEABLE;
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        activity.getTask().setWindowingMode(
+                android.app.WindowConfiguration.WINDOWING_MODE_MOMENT);
+        assertFalse(activity.shouldCreateAppCompatDisplayInsets());
+    }
+
+    @Test
     public void ignoreRequestedOrientationInFreeformWindows() {
         final ActivityRecord activity = createActivityWithTask();
         final Task task = activity.getTask();

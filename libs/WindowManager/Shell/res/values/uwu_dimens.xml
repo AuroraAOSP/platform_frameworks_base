@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: The uwuAOSP Project
+    SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- The unscaled corner radius of a Moment task. -->
+    <dimen name="moment_task_corner_radius">28dp</dimen>
+</resources>

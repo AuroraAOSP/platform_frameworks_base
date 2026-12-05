@@ -245,7 +245,8 @@ class AppCompatSizeCompatModePolicy {
         }
         final AppCompatAspectRatioOverrides aspectRatioOverrides =
                 mActivityRecord.mAppCompatController.getAspectRatioOverrides();
-        if (mActivityRecord.isUniversalResizeableWithoutForceNonResize()
+        if (mActivityRecord.getWindowConfiguration().isMomentWindowingMode()
+                || mActivityRecord.isUniversalResizeableWithoutForceNonResize()
                 || aspectRatioOverrides.isSystemOverrideToFullscreenEnabled()) {
             clearSizeCompatModeAttributes();
             clearOverrideConfiguration();
@@ -515,6 +516,11 @@ class AppCompatSizeCompatModePolicy {
      *         aspect ratio.
      */
     boolean shouldCreateAppCompatDisplayInsets() {
+        // Moment supplies its own logical display frames and switches the task's content layout.
+        // A frozen fullscreen size-compat configuration would prevent those updates reaching apps.
+        if (mActivityRecord.getWindowConfiguration().isMomentWindowingMode()) {
+            return false;
+        }
         if (mActivityRecord.mAppCompatController.getAspectRatioOverrides()
                 .hasFullscreenOverride()) {
             // If the user has forced the applications aspect ratio to be fullscreen, don't use size

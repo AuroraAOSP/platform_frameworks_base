@@ -24,6 +24,7 @@ import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
 import static android.app.WindowConfiguration.ROTATION_UNDEFINED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
@@ -1055,6 +1056,16 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
                     }
                     return false;
                 }
+            }
+        }
+
+        if (activity != null && focusedApp != activity) {
+            final Task rootTask = activity.getRootTask();
+            if (rootTask != null && rootTask.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+                if (mTmpWindow == null) {
+                    mTmpWindow = w;
+                }
+                return false;
             }
         }
 
@@ -4025,6 +4036,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
                 && mImeWindow.isDisplayed();
         final int imeHeight = getInputMethodWindowVisibleHeight();
         mPinnedTaskController.setAdjustedForIme(imeVisible, imeHeight);
+        mWmService.mMomentController.onImeInsetsChanged(this);
     }
 
     int getInputMethodWindowVisibleHeight() {
@@ -5554,6 +5566,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
     @Nullable
     final WindowContainer<?> computeImeParent() {
         if (!canComputeImeParent(mImeWindow, mImeLayeringTarget, mImeInputTarget)) {
+            if (mImeParent instanceof ActivityRecord activity
+                    && mWmService.mMomentController.isMomentCompactInputBlocked(
+                            activity.getTask())) {
+                // Input and layering targets can disagree while IMMS changes focus. Never
+                // retain an IME parent that is now cropped, stashed and dropping app input.
+                return mImeContainer.getParent();
+            }
             return null;
         }
         // Return the IME Layering Target's Activity if it is covering the entire screen. If this
@@ -6372,6 +6391,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
             case WINDOWING_MODE_FREEFORM -> mAtmService.mSupportsFreeformWindowManagement;
             case WINDOWING_MODE_PINNED -> mAtmService.mSupportsPictureInPicture;
             case WINDOWING_MODE_MULTI_WINDOW -> mAtmService.mSupportsMultiWindow;
+            case WINDOWING_MODE_MOMENT -> true;
             default -> true;
         };
     }
@@ -6788,7 +6808,8 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
                 && (windowingMode == WINDOWING_MODE_FULLSCREEN
                 || windowingMode == WINDOWING_MODE_FREEFORM
                 || windowingMode == WINDOWING_MODE_PINNED
-                || windowingMode == WINDOWING_MODE_MULTI_WINDOW);
+                || windowingMode == WINDOWING_MODE_MULTI_WINDOW
+                || windowingMode == WINDOWING_MODE_MOMENT);
     }
 
     @Nullable

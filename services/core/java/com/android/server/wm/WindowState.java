@@ -1991,7 +1991,8 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
      * Input Manager uses when discarding windows from input consideration.
      */
     boolean isPotentialDragTarget(boolean targetInterceptsGlobalDrag) {
-        return (targetInterceptsGlobalDrag || isVisibleNow()) && !mRemoved
+        return !mWmService.mMomentController.isMomentCompactInputBlocked(getTask())
+                && (targetInterceptsGlobalDrag || isVisibleNow()) && !mRemoved
                 && mInputChannelToken != null && mInputWindowHandle != null;
     }
 
@@ -2758,6 +2759,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
 
     /** Check if the window can be the IME layering target. */
     boolean canBeImeLayeringTarget() {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (mIsImWindow) {
             // IME windows can't be IME layering targets as these must be below the IME
             // windows and that wouldn't be possible if the IME window is its own target...silly.
@@ -3167,6 +3169,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
     }
 
     public boolean canReceiveKeys(boolean fromUserTouch) {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (!com.android.window.flags.Flags.legacyFocusabilityCleanup() && mActivityRecord != null
                 && mTransitionController.shouldKeepFocus(mActivityRecord)) {
             // During transient launch, the transient-hide windows are not visibleRequested
@@ -3214,6 +3217,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
 
     /** Returns {@code true} if this window can receive touches based on windowing states. */
     boolean canReceiveTouchInput() {
+        if (mWmService.mMomentController.isMomentCompactInputBlocked(getTask())) return false;
         if (com.android.window.flags.Flags.legacyFocusabilityCleanup()) {
             if (mActivityRecord == null) {
                 return true;
@@ -6458,6 +6462,12 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
             }
         }
 
+        if (postDrawTransaction != null && mLastConfigReportedToClient
+                && syncSeqId >= (mWmService.mAlwaysSeqId ? mBufferSeqId : mSyncSeqId)
+                && getLastReportedConfiguration().windowConfiguration.getBounds().equals(
+                        getConfiguration().windowConfiguration.getBounds())) {
+            mWmService.mMomentController.onWindowLayoutDrawn(this, postDrawTransaction);
+        }
         final boolean hasSyncHandlers = executeDrawHandlers(postDrawTransaction, syncSeqId);
 
         boolean skipLayout = false;

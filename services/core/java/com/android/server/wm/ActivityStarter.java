@@ -32,6 +32,7 @@ import static android.app.ActivityManager.isStartResultSuccessful;
 import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.PendingIntent.FLAG_CANCEL_CURRENT;
 import static android.app.PendingIntent.FLAG_ONE_SHOT;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
 import static android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT;
@@ -129,6 +130,7 @@ import android.service.voice.IVoiceInteractionSession;
 import android.text.TextUtils;
 import android.util.Pools.SynchronizedPool;
 import android.util.Slog;
+import android.widget.Toast;
 import android.window.RemoteTransition;
 
 import com.android.internal.annotations.VisibleForTesting;
@@ -136,6 +138,7 @@ import com.android.internal.app.HeavyWeightSwitcherActivity;
 import com.android.internal.app.IVoiceInteractor;
 import com.android.internal.protolog.ProtoLog;
 import com.android.internal.util.FrameworkStatsLog;
+import com.android.server.UiThread;
 import com.android.server.am.ActivityManagerService.IntentCreatorToken;
 import com.android.server.am.PendingIntentRecord;
 import com.android.server.pm.InstantAppResolver;
@@ -1482,6 +1485,15 @@ class ActivityStarter {
             resolvedCallerInfo = null;
         }
 
+        if (checkedOptions != null
+                && checkedOptions.getLaunchWindowingMode() == WINDOWING_MODE_MOMENT
+                && !mService.mWindowManager.mMomentController.isEnabledForUser(userId)) {
+            abort = true;
+            UiThread.getHandler().post(() -> Toast.makeText(mService.mContext,
+                    com.android.internal.R.string.moment_launch_disabled,
+                    Toast.LENGTH_SHORT).show());
+        }
+
         if (abort) {
             if (resultRecord != null) {
                 resultRecord.sendResult(INVALID_UID, resultWho, requestCode, RESULT_CANCELED,
@@ -2155,6 +2167,8 @@ class ActivityStarter {
             }
         }
 
+        ensureExplicitMomentLaunchWindowingMode(targetTask);
+
         final ActivityRecord targetTaskTop = newTask
                 ? null : targetTask.getTopNonFinishingActivity();
         if (targetTaskTop != null) {
@@ -2205,7 +2219,7 @@ class ActivityStarter {
         } else if (mAddingToTask) {
             // Layout the task to ensure the Task is in correct bounds.
             mSupervisor.getLaunchParamsController().layoutTask(targetTask,
-                    mStartActivity.info.windowLayout, mStartActivity, mSourceRecord, options);
+                    mStartActivity.info.windowLayout, mStartActivity, mSourceRecord, mOptions);
             addOrReparentStartingActivity(targetTask, "adding to task");
         }
 
@@ -2323,6 +2337,20 @@ class ActivityStarter {
         mSupervisor.getBackgroundActivityLaunchController().onNewActivityLaunched(mStartActivity);
 
         return START_SUCCESS;
+    }
+
+    private void ensureExplicitMomentLaunchWindowingMode(@Nullable Task targetTask) {
+        if (targetTask == null || mOptions == null
+                || mOptions.getLaunchWindowingMode() != WINDOWING_MODE_MOMENT
+                || !mService.mWindowManager.mMomentController.isEnabled()) {
+            return;
+        }
+        final Task rootTask = targetTask.getRootTask();
+        if (rootTask == null || rootTask.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+            return;
+        }
+        rootTask.mTransitionController.collect(rootTask);
+        rootTask.setRootTaskWindowingMode(WINDOWING_MODE_MOMENT);
     }
 
     // TODO (b/316135632) Post V release, remove this log method.

@@ -1036,6 +1036,17 @@ public class RecentTasksTest extends WindowTestsBase {
      * Tests that tasks on always on top multi-window tasks are not visible and not trimmed/removed.
      */
     @Test
+    public void testMomentVisibilityTracksModeWithoutRemovingHistory() {
+        final Task task = mRootWindowContainer.getDefaultTaskDisplayArea().createRootTask(
+                WINDOWING_MODE_FULLSCREEN, ACTIVITY_TYPE_STANDARD, true /* onTop */);
+        mRecentTasks.add(task);
+        task.setWindowingMode(android.app.WindowConfiguration.WINDOWING_MODE_MOMENT);
+        assertFalse(mRecentTasks.isVisibleRecentTask(task));
+        task.setWindowingMode(WINDOWING_MODE_FULLSCREEN);
+        assertTrue(mRecentTasks.isVisibleRecentTask(task));
+    }
+
+    @Test
     public void testVisibleTasks_alwaysOnTop() {
         mRecentTasks.setOnlyTestVisibleRange();
         mRecentTasks.setParameters(-1 /* min */, 3 /* max */, -1 /* ms */);

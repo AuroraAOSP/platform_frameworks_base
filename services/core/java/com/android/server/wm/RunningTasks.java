@@ -134,6 +134,9 @@ class RunningTasks implements Consumer<Task> {
 
     @Override
     public void accept(Task task) {
+        if (task.getWindowConfiguration().isMomentWindowingMode() && mFilterOnlyVisibleRecents) {
+            return;
+        }
         if (task.getTopNonFinishingActivity() == null) {
             // Skip if there are no activities in the task
             return;

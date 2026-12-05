@@ -414,7 +414,7 @@ class AppCompatAspectRatioPolicy {
             return false;
         }
         final int windowingMode = parentConfig.windowConfiguration.getWindowingMode();
-        return WindowConfiguration.inMultiWindowMode(windowingMode)
+        return ConfigurationContainer.inMultiWindowMode(windowingMode)
                 && !dc.getIgnoreOrientationRequest();
     }
 

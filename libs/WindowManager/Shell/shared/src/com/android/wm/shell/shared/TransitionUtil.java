@@ -21,6 +21,7 @@ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS;
 import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.WindowConfiguration.ROTATION_UNDEFINED;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.view.RemoteAnimationTarget.MODE_CHANGING;
 import static android.view.RemoteAnimationTarget.MODE_CLOSING;
 import static android.view.RemoteAnimationTarget.MODE_OPENING;
@@ -330,6 +331,10 @@ public class TransitionUtil {
      */
     public static boolean skipReparenting(
             @NonNull TransitionInfo.Change change, @NonNull TransitionInfo info) {
+        // WM retains Moment's task-local transform and elevated parent during navigation.
+        if (isMomentTask(change)) {
+            return true;
+        }
         // Don't reparent anything that isn't independent within its parents.
         if (!TransitionInfo.isIndependent(change, info)) {
             return true;
@@ -342,6 +347,12 @@ public class TransitionUtil {
         }
 
         return false;
+    }
+
+    /** Whether this participant is a WM-owned floating Moment task, not a Quickstep app target. */
+    public static boolean isMomentTask(@NonNull TransitionInfo.Change change) {
+        return change.getTaskInfo() != null && change.getTaskInfo().getWindowingMode()
+                == WINDOWING_MODE_MOMENT;
     }
 
     /**
@@ -361,9 +372,12 @@ public class TransitionUtil {
         final TransitionInfo.Root root = TransitionUtil.getRootFor(change, info);
         if (!hasParent) {
             t.reparent(leash, root.getLeash());
-            t.setPosition(leash,
-                    change.getStartAbsBounds().left - root.getOffset().x,
-                    change.getStartAbsBounds().top - root.getOffset().y);
+            if (change.getTaskInfo() == null || change.getTaskInfo().configuration
+                    .windowConfiguration.getWindowingMode() != WINDOWING_MODE_MOMENT) {
+                t.setPosition(leash,
+                        change.getStartAbsBounds().left - root.getOffset().x,
+                        change.getStartAbsBounds().top - root.getOffset().y);
+            }
         }
         final int layer =
                 calculateAnimLayer(change, order, info.getChanges().size(), info.getType());
@@ -430,8 +444,11 @@ public class TransitionUtil {
         t.reparent(leash, info.getRoot(rootIdx).getLeash());
         final Rect absBounds =
                 (mode == TRANSIT_OPEN) ? change.getEndAbsBounds() : change.getStartAbsBounds();
-        t.setPosition(leash, absBounds.left - info.getRoot(rootIdx).getOffset().x,
-                absBounds.top - info.getRoot(rootIdx).getOffset().y);
+        if (change.getTaskInfo() == null || change.getTaskInfo().configuration
+                .windowConfiguration.getWindowingMode() != WINDOWING_MODE_MOMENT) {
+            t.setPosition(leash, absBounds.left - info.getRoot(rootIdx).getOffset().x,
+                    absBounds.top - info.getRoot(rootIdx).getOffset().y);
+        }
 
         if (isDividerBar(change)) {
             if (isOpeningType(mode)) {
@@ -498,7 +515,9 @@ public class TransitionUtil {
         t.reparent(change.getLeash(), leashSurface);
 
         t.setAlpha(change.getLeash(), 1.0f);
-        if (!isDividerBar(change)) {
+        if (!isDividerBar(change) && (change.getTaskInfo() == null
+                || change.getTaskInfo().configuration.windowConfiguration.getWindowingMode()
+                != WINDOWING_MODE_MOMENT)) {
             // For divider, don't modify its inner leash position when creating the outer leash
             // for the transition. In case the position being wrong after the transition finished.
             t.setPosition(change.getLeash(), 0, 0);

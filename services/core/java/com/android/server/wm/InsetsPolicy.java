@@ -19,6 +19,7 @@ package com.android.server.wm;
 import static android.app.StatusBarManager.WINDOW_STATE_HIDDEN;
 import static android.app.StatusBarManager.WINDOW_STATE_SHOWING;
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
+import static android.app.WindowConfiguration.WINDOWING_MODE_MOMENT;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
 import static android.view.InsetsSource.ID_IME;
@@ -375,6 +376,10 @@ class InsetsPolicy {
         }
         state = adjustVisibilityForIme(target, state, state == originalState);
         state = mPolicy.replaceInsetsSourcesIfNeeded(state, state == originalState);
+        if (target.getWindowingMode() == WINDOWING_MODE_MOMENT) {
+            state = new InsetsState(state, true /* copySources */);
+            clearMomentImeGeometry(state);
+        }
         return adjustInsetsForRoundedCorners(target.mToken, state, state == originalState);
     }
 
@@ -393,6 +398,10 @@ class InsetsPolicy {
                 ? token.getFixedRotationTransformInsetsState()
                 : mStateController.getRawInsetsState();
         outInsetsState.set(srcState, true /* copySources */);
+        if (token != null && token.asActivityRecord() != null
+                && token.asActivityRecord().getWindowingMode() == WINDOWING_MODE_MOMENT) {
+            clearMomentImeGeometry(outInsetsState);
+        }
         for (int i = outInsetsState.sourceSize() - 1; i >= 0; i--) {
             final InsetsSource source = outInsetsState.sourceAt(i);
             if (isTransient(source.getType())) {
@@ -402,6 +411,15 @@ class InsetsPolicy {
         adjustInsetsForRoundedCorners(token, outInsetsState, false /* copyState */);
         if (token != null && token.hasSizeCompatBounds()) {
             outInsetsState.scale(1f / token.getCompatScale());
+        }
+    }
+
+    private static void clearMomentImeGeometry(InsetsState state) {
+        final InsetsSource ime = state.peekSource(ID_IME);
+        if (ime != null) {
+            // Keep IME visibility for clients, but never resize/pan the logical app layout.
+            // WMS translates the entire Moment surface instead. Do not mutate the raw source.
+            ime.setFrame(0, 0, 0, 0).setVisibleFrame(null);
         }
     }
 
@@ -423,6 +441,17 @@ class InsetsPolicy {
             @NonNull InsetsState state) {
         final InsetsState originalState = state;
         final WindowManager.LayoutParams attrs = target.mAttrs;
+        final @WindowConfiguration.WindowingMode int windowingMode = target.getWindowingMode();
+        if (windowingMode == WINDOWING_MODE_MOMENT
+                && target.mToken.getFixedRotationTransformInsetsState() == null) {
+            final DisplayFrames momentDisplayFrames = mDisplayContent.mWmService.mMomentController
+                    .getMomentDisplayFrames(target.getTask());
+            if (momentDisplayFrames != null) {
+                state = new InsetsState(state, true /* copySources */);
+                state.set(momentDisplayFrames.mInsetsState,
+                        Type.systemBars() | Type.displayCutout());
+            }
+        }
 
         // The caller should not receive the visible insets provided by itself.
         if (attrs.type == TYPE_INPUT_METHOD) {
@@ -454,11 +483,13 @@ class InsetsPolicy {
             }
         }
 
-        final @WindowConfiguration.WindowingMode int windowingMode = target.getWindowingMode();
         if (WindowConfiguration.isFloating(windowingMode)
                 || (windowingMode == WINDOWING_MODE_MULTI_WINDOW && target.isAlwaysOnTop())) {
             // Keep frames, caption, and IME.
             int types = WindowInsets.Type.captionBar();
+            if (windowingMode == WINDOWING_MODE_MOMENT) {
+                types |= WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+            }
             if (windowingMode != WINDOWING_MODE_PINNED
                     && mDisplayContent.getImeInputTarget() instanceof WindowState imeTarget
                     && (target == imeTarget

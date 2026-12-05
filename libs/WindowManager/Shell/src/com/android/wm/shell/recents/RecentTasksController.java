@@ -667,6 +667,9 @@ public class RecentTasksController implements TaskStackListenerCallback,
      * Returns whether the given task should be excluded from the generated list.
      */
     private boolean excludeTaskFromGeneratedList(TaskInfo taskInfo) {
+        if (taskInfo.configuration.windowConfiguration.isMomentWindowingMode()) {
+            return true;
+        }
         if (taskInfo.getWindowingMode() == WINDOWING_MODE_PINNED) {
             // Include the task in Recent if the flag is on, and it entered PiP from a
             // single Activity Task.
