@@ -240,6 +240,7 @@ import com.android.internal.policy.IKeyguardDismissCallback;
 import com.android.internal.policy.IKeyguardService;
 import com.android.internal.policy.IShortcutService;
 import com.android.internal.policy.KeyInterceptionInfo;
+import com.android.internal.policy.MomentArcGestureConfig;
 import com.android.internal.policy.PhoneWindow;
 import com.android.internal.statusbar.IStatusBarService;
 import com.android.internal.util.NamedLock;
@@ -409,8 +410,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     private static final int POWER_BUTTON_SUPPRESSION_DELAY_DEFAULT_MILLIS = 800;
 
-    private static final float MOMENT_ARC_GESTURE_HEIGHT_DP = 20f;
-    private static final float MOMENT_ARC_GESTURE_WIDTH_DP = 30f;
     private static final float MOMENT_ARC_TRIGGER_DISTANCE_DP = 30f;
     private static final float MOMENT_ARC_TRIGGER_MAX_ANGLE_RAD =
             (float) Math.toRadians(80);
@@ -427,11 +426,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private boolean mMomentArcGestureCancelPending;
     private volatile boolean mMomentEnabled;
     private volatile boolean mMomentArcGestureEnabled;
-    private int mMomentArcDisplayWidth;
-    private int mMomentArcDisplayHeight;
-    private float mMomentArcGestureHeightPx;
-    private float mMomentArcGestureWidthPx;
-    private float mMomentArcTriggerDistancePx;
+    // Publish complete geometry at once. A pointer stream keeps the snapshot from ACTION_DOWN.
+    private volatile MomentArcGestureParams mMomentArcGestureParams;
+    private MomentArcGestureParams mMomentArcGestureStartParams;
+
+    private static final class MomentArcGestureParams {
+        final int displayWidth;
+        final int displayHeight;
+        final float widthPx;
+        final float heightPx;
+        final float triggerDistancePx;
+
+        MomentArcGestureParams(int displayWidth, int displayHeight, float widthPx, float heightPx,
+                float triggerDistancePx) {
+            this.displayWidth = displayWidth;
+            this.displayHeight = displayHeight;
+            this.widthPx = widthPx;
+            this.heightPx = heightPx;
+            this.triggerDistancePx = triggerDistancePx;
+        }
+    }
 
     private final Runnable mMomentArcTimeout = new Runnable() {
         @Override
@@ -995,6 +1009,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(Settings.Secure.getUriFor(
                     Settings.Secure.MOMENT_ARC_GESTURE_ENABLED), false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(Settings.Secure.getUriFor(
+                    Settings.Secure.MOMENT_ARC_GESTURE_WIDTH), false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(Settings.Secure.getUriFor(
+                    Settings.Secure.MOMENT_ARC_GESTURE_HEIGHT), false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(Settings.System.getUriFor(
                     Settings.System.LOCKSCREEN_ENABLE_POWER_MENU), true, this,
@@ -3113,6 +3133,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         if (mPackageManager.hasSystemFeature(FEATURE_PICTURE_IN_PICTURE)) {
             mShortPressOnWindowBehavior = SHORT_PRESS_WINDOW_PICTURE_IN_PICTURE;
         }
+        updateMomentArcGestureParams();
     }
 
     /**
@@ -3266,6 +3287,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 updateKidsModeSettings = true;
             }
         }
+        updateMomentArcGestureParams();
         if (updateKidsModeSettings) {
             updateKidsModeSettings(kidsModeEnabled);
         }
@@ -6296,11 +6318,15 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 }
                 mTrackingMomentArcGesture = false;
                 mMomentArcGestureTriggered = false;
+                final MomentArcGestureParams params = mMomentArcGestureParams;
+                if (params == null) break;
                 final boolean inBottomCorner =
-                        y > mMomentArcDisplayHeight - mMomentArcGestureHeightPx
-                                && (x < mMomentArcGestureWidthPx
-                                || x > mMomentArcDisplayWidth - mMomentArcGestureWidthPx);
+                        x >= 0 && x < params.displayWidth && y >= 0 && y < params.displayHeight
+                                && y > params.displayHeight - params.heightPx
+                                && (x < params.widthPx
+                                || x > params.displayWidth - params.widthPx);
                 if (inBottomCorner) {
+                    mMomentArcGestureStartParams = params;
                     mTrackingMomentArcGesture = true;
                     mMomentArcGestureStart.set(x, y);
                     return SYSTEM_GESTURE_DOWN;
@@ -6311,12 +6337,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     if (!mMomentArcGestureTriggered) {
                         final float dx = x - mMomentArcGestureStart.x;
                         final float dy = y - mMomentArcGestureStart.y;
-                        if (Math.hypot(dx, dy) > mMomentArcTriggerDistancePx) {
+                        final MomentArcGestureParams startParams = mMomentArcGestureStartParams;
+                        if (Math.hypot(dx, dy) > startParams.triggerDistancePx) {
                             final float angle = (float) Math.atan2(Math.abs(dy), Math.abs(dx));
                             final boolean fromLeft = mMomentArcGestureStart.x
-                                    < mMomentArcGestureWidthPx && dx > 0;
+                                    < startParams.widthPx && dx > 0;
                             final boolean fromRight = mMomentArcGestureStart.x
-                                    > mMomentArcDisplayWidth - mMomentArcGestureWidthPx && dx < 0;
+                                    > startParams.displayWidth - startParams.widthPx && dx < 0;
                             if (dy < 0 && angle < MOMENT_ARC_TRIGGER_MAX_ANGLE_RAD
                                     && (fromLeft || fromRight)) {
                                 showMomentArc(fromLeft, mMomentArcGestureStart.x,
@@ -6393,17 +6420,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     }
 
     private void updateMomentArcGestureParams() {
+        if (mDisplayManager == null) return;
         final Display display = mDisplayManager.getDisplay(Display.DEFAULT_DISPLAY);
-        if (display != null) {
-            final Point size = new Point();
-            display.getRealSize(size);
-            mMomentArcDisplayWidth = size.x;
-            mMomentArcDisplayHeight = size.y;
-        }
+        if (display == null) return;
+        final Point size = new Point();
+        display.getRealSize(size);
+        if (size.x <= 0 || size.y <= 0) return;
         final float density = mContext.getResources().getDisplayMetrics().density;
-        mMomentArcGestureHeightPx = MOMENT_ARC_GESTURE_HEIGHT_DP * density;
-        mMomentArcGestureWidthPx = MOMENT_ARC_GESTURE_WIDTH_DP * density;
-        mMomentArcTriggerDistancePx = MOMENT_ARC_TRIGGER_DISTANCE_DP * density;
+        final float widthPx = Math.min(
+                MomentArcGestureConfig.getWidthDp(mContext, mCurrentUserId) * density,
+                (size.x - 1) / 2f);
+        final float heightPx = Math.min(
+                MomentArcGestureConfig.getHeightDp(mContext, mCurrentUserId) * density,
+                size.y / 4f);
+        mMomentArcGestureParams = new MomentArcGestureParams(size.x, size.y, widthPx, heightPx,
+                MOMENT_ARC_TRIGGER_DISTANCE_DP * density);
     }
 
     private final DisplayManager.DisplayListener mMomentArcDisplayListener =
@@ -6948,6 +6979,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     @Override
     public void setCurrentUserLw(int newUserId) {
         mCurrentUserId = newUserId;
+        mHandler.post(() -> {
+            cancelMomentArcGesture();
+            updateMomentArcGestureParams();
+        });
         mKeyguardDelegate.setCurrentUser(newUserId);
         StatusBarManagerInternal statusBar = getStatusBarManagerInternal();
         if (statusBar != null) {

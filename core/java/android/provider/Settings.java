@@ -13460,6 +13460,24 @@ public final class Settings {
                 "moment_arc_gesture_enabled";
 
         /**
+         * Width in dp of each MomentArc bottom-corner trigger region.
+         * Unset values use the device framework resource default.
+         * @hide
+         */
+        @Readable
+        public static final String MOMENT_ARC_GESTURE_WIDTH =
+                "moment_arc_gesture_width";
+
+        /**
+         * Height in dp of each MomentArc bottom-corner trigger region.
+         * Unset values use the device framework resource default.
+         * @hide
+         */
+        @Readable
+        public static final String MOMENT_ARC_GESTURE_HEIGHT =
+                "moment_arc_gesture_height";
+
+        /**
          * Whether double tapping the gestural navigation handle invokes Moment.
          * <p>Type: int (0 for false, 1 for true)
          *

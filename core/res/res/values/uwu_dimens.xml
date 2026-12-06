@@ -16,4 +16,10 @@
 <resources>
     <dimen name="app_jump_action_button_margin_top">4dp</dimen>
     <dimen name="app_jump_action_button_margin_bottom">0dp</dimen>
+    <!-- Default MomentArc trigger size at both bottom corners. Device framework overlays may
+         override these dimensions; per-user settings take precedence. These do not change the
+         movement threshold, direction check or MomentArc panel size. Width is clamped to
+         8-96dp and height to 8-64dp, with additional bounds for the current display. -->
+    <dimen name="config_momentArcGestureWidth">30dp</dimen>
+    <dimen name="config_momentArcGestureHeight">20dp</dimen>
 </resources>

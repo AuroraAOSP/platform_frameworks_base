@@ -52,4 +52,6 @@
     <java-symbol type="drawable" name="app_jump_action_background_bottom" />
     <java-symbol type="dimen" name="app_jump_action_button_margin_top" />
     <java-symbol type="dimen" name="app_jump_action_button_margin_bottom" />
+    <java-symbol type="dimen" name="config_momentArcGestureWidth" />
+    <java-symbol type="dimen" name="config_momentArcGestureHeight" />
 </resources>
