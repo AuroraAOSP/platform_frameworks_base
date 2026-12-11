@@ -8,6 +8,7 @@ package com.android.systemui.prism
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.BlendMode
@@ -926,11 +927,14 @@ internal class PrismClockGlyphGlass {
             }
             val doze = if (PrismGlassSupport.isDozing) 1f else PrismGlassSupport.dozeAmount
             val strength = a * (1f - 0.42f * doze) * PrismGlassSupport.lockscreenAlpha
+            val darkMode = (hostView.context.resources.configuration.uiMode
+                and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val applied = applyLayer(
                 boundsInSurface.left.toFloat(),
                 boundsInSurface.top.toFloat(),
                 1f, 1f, w, h, strength.coerceIn(0f, 1f), params,
                 hostView.resources.displayMetrics.density,
+                darkMode = darkMode,
             )
             if (!applied) {
                 noteFailure("custom glyph transaction")
@@ -1051,9 +1055,12 @@ internal class PrismClockGlyphGlass {
         view.getLocationInSurface(tmpLoc)
         val sx = view.scaleX.coerceAtLeast(0.01f)
         val sy = view.scaleY.coerceAtLeast(0.01f)
+        val darkMode = (view.context.resources.configuration.uiMode
+            and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val applied = applyLayer(
             tmpLoc[0].toFloat(), tmpLoc[1].toFloat(), sx, sy,
             view.width, view.height, strength, params, view.resources.displayMetrics.density,
+            darkMode = darkMode,
         )
         if (!applied) {
             noteFailure("layer transaction")
@@ -1118,6 +1125,7 @@ internal class PrismClockGlyphGlass {
         params: PrismGlassParams,
         density: Float,
         layerZ: Int = DEFAULT_LAYER_Z,
+        darkMode: Boolean = false,
     ): Boolean {
         val sc = glyphLayer ?: return false
         val token = shader ?: SurfaceControl.registerShader(NAME, GLYPH_SHADER)?.also { shader = it }
@@ -1127,31 +1135,69 @@ internal class PrismClockGlyphGlass {
             val refractionHeight = (params.refractionHeightDp * density * 0.5f)
                 .coerceIn(4f * density, 22f * density)
             val refractionAmount = (22f * density * params.refraction).coerceIn(0f, 32f * density)
+            val stepPx = (2.0f * density).coerceIn(1.5f, 6.0f)
             val angleRad = Math.toRadians(params.lightAngleDeg.toDouble())
             val lightX = cos(angleRad).toFloat()
             val lightY = sin(angleRad).toFloat()
-            val tint = params.tint ?: params.innerTint
-            val tintAlpha = if (tint == null) 0.12f else (Color.alpha(tint) / 255f).coerceIn(0f, 0.45f)
+            val isHl = params.isHyperLight
+            val tint = params.tint
+            val tintAlpha = if (tint == null) {
+                if (isHl) 0f else 0.12f
+            } else {
+                (Color.alpha(tint) / 255f).coerceIn(0f, 0.45f)
+            }
             val tintR = if (tint == null) 1f else Color.red(tint) / 255f
             val tintG = if (tint == null) 1f else Color.green(tint) / 255f
             val tintB = if (tint == null) 1f else Color.blue(tint) / 255f
-            val uniforms = ByteBuffer.allocate(64).order(ByteOrder.nativeOrder())
+            val inner = if (isHl) params.innerTint else null
+            val innerAlpha = if (inner == null) 0f else (Color.alpha(inner) / 255f).coerceIn(0f, 1f)
+            val innerR = if (inner == null) 1f else Color.red(inner) / 255f
+            val innerG = if (inner == null) 1f else Color.green(inner) / 255f
+            val innerB = if (inner == null) 1f else Color.blue(inner) / 255f
+            val borderThicknessPx = (if (isHl) params.borderThicknessDp else 0.75f) * density
+            val specStrength = (if (isHl) params.directionalLight else params.edgeHighlight).coerceIn(0f, 1f)
+            // 8 float4 uniforms = 128 bytes matching GLYPH_SHADER layout.
+            val uniforms = ByteBuffer.allocate(128).order(ByteOrder.nativeOrder())
+                // geometry (0..3)
                 .putFloat(w.toFloat())
                 .putFloat(h.toFloat())
                 .putFloat(refractionHeight)
                 .putFloat(blurPx.toFloat())
+                // optics (4..7): refractionPx, stepPx, depthEffect, chromatic
                 .putFloat(refractionAmount)
-                .putFloat(params.depthEffect)
-                .putFloat(params.edgeHighlight)
+                .putFloat(stepPx)
+                .putFloat(params.depthEffect.coerceIn(0f, 1f))
                 .putFloat(params.chromatic.coerceIn(0f, 0.35f))
+                // lightSat (8..11): lightX, lightY, saturation, brightness
                 .putFloat(lightX)
                 .putFloat(lightY)
-                .putFloat(params.saturation)
-                .putFloat(1f)
+                .putFloat(params.saturation.coerceIn(0.5f, 2f))
+                .putFloat(params.brightness.coerceIn(0.6f, 1.6f))
+                // tintColor (12..15)
                 .putFloat(tintR)
                 .putFloat(tintG)
                 .putFloat(tintB)
                 .putFloat(tintAlpha)
+                // hlCore (16..19): softGlow, reflection, directionalLight, burn
+                .putFloat(params.softGlow.coerceIn(0f, 1f))
+                .putFloat(params.reflection.coerceIn(0f, 1f))
+                .putFloat(params.directionalLight.coerceIn(0f, 1f))
+                .putFloat(params.burn.coerceIn(0f, 1f))
+                // hlBorder (20..23): specStrength, borderThicknessPx, dynamicBorder, innerAlpha
+                .putFloat(specStrength)
+                .putFloat(borderThicknessPx)
+                .putFloat(if (params.dynamicBorder) 1f else 0f)
+                .putFloat(innerAlpha)
+                // innerTint (24..27)
+                .putFloat(innerR)
+                .putFloat(innerG)
+                .putFloat(innerB)
+                .putFloat(innerAlpha)
+                // misc (28..31): darkMode, normalWidthPx, bloomWidthPx, blendStrength
+                .putFloat(if (darkMode) 1f else 0f)
+                .putFloat(borderThicknessPx)
+                .putFloat(0.8f * density)
+                .putFloat(if (isHl) params.blendStrength.coerceIn(0f, 1f) else 0f)
                 .array()
             val tx = SurfaceControl.Transaction()
             tx.setLayer(sc, layerZ)
@@ -1430,9 +1476,6 @@ object PrismGlassSupport {
         private set
 
     fun setLockscreenAlpha(alpha: Float) {
-        Log.i(TAG, "setLockscreenAlpha alpha=" + alpha + " doze=" + isDozing + " amount=" + dozeAmount +
-            " shade=" + isShadeCovered + " fluid=" + fluidOwnsLockClock +
-            " view=" + activeView?.javaClass?.simpleName)
         val clamped = alpha.coerceIn(0f, 1f)
         if (kotlin.math.abs(lockscreenAlpha - clamped) < 0.005f) return
         lockscreenAlpha = clamped
@@ -1464,9 +1507,6 @@ object PrismGlassSupport {
         isDozing: Boolean,
         dozeAmount: Float = if (isDozing) 1f else 0f,
     ) {
-        Log.i(TAG, "setLockscreenVisibility shade=" + shadeCovered + " doze=" + isDozing +
-            " amount=" + dozeAmount + " fluid=" + fluidOwnsLockClock +
-            " view=" + activeView?.javaClass?.simpleName + " alpha=" + lockscreenAlpha)
         val clampedDoze = dozeAmount.coerceIn(0f, 1f)
         if (this.isShadeCovered == shadeCovered && this.isDozing == isDozing &&
             kotlin.math.abs(this.dozeAmount - clampedDoze) < 0.005f
@@ -1499,9 +1539,6 @@ object PrismGlassSupport {
         alpha: Float,
         drawMask: (Canvas) -> Unit,
     ): Boolean {
-        Log.i(TAG, "renderFluid host=" + hostView.javaClass.simpleName + " shade=" + isShadeCovered +
-            " fluid=" + fluidOwnsLockClock + " alpha=" + alpha + " doze=" + isDozing +
-            " amount=" + dozeAmount + " view=" + activeView?.javaClass?.simpleName)
         if (!PrismGlassConfig.lockEnabled() || isShadeCovered) {
             releaseFluidClockGlyphs()
             return false

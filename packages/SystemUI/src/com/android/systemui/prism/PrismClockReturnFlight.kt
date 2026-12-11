@@ -64,20 +64,24 @@ object PrismClockReturnFlight {
 
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
-        val toWidth = (view.width * view.scaleX).toInt()
-        val toHeight = (view.height * view.scaleY).toInt()
-        if (toWidth < MIN_SIZE_PX || toHeight < MIN_SIZE_PX) return
-
-        val dx = (snapshot.left - loc[0]).toFloat()
-        val dy = (snapshot.top - loc[1]).toFloat()
-        val sx = (snapshot.width().toFloat() / toWidth).coerceIn(0.2f, 3f)
-        val sy = (snapshot.height().toFloat() / toHeight).coerceIn(0.2f, 3f)
-        if (dx == 0f && dy == 0f && sx == 1f && sy == 1f) return
-
         val baseTranslationX = view.translationX
         val baseTranslationY = view.translationY
         val baseScaleX = view.scaleX
         val baseScaleY = view.scaleY
+        val toWidth = (view.width * baseScaleX).toInt()
+        val toHeight = (view.height * baseScaleY).toInt()
+        if (toWidth < MIN_SIZE_PX || toHeight < MIN_SIZE_PX) return
+
+        val sx = (snapshot.width().toFloat() / toWidth).coerceIn(0.2f, 3f)
+        val sy = (snapshot.height().toFloat() / toHeight).coerceIn(0.2f, 3f)
+        // Compensate for view.pivotX/pivotY so scaling around the pivot does not shift the visual
+        // top-left away from snapshot.left/top at f = 1f or any intermediate frame.
+        val dx = (snapshot.left - loc[0]).toFloat() + (sx - 1f) * baseScaleX * view.pivotX
+        val dy = (snapshot.top - loc[1]).toFloat() + (sy - 1f) * baseScaleY * view.pivotY
+        if (dx == 0f && dy == 0f && sx == 1f && sy == 1f) return
+
+        // Consume snapshot so repeated doze entries within SNAPSHOT_MAX_AGE_MS do not replay it.
+        snapshotTimeMs = 0L
 
         // Only one flight may own the view at a time; a previous one may have been interrupted.
         animator?.cancel()
