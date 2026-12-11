@@ -30,6 +30,7 @@ import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.qs.QSHost
+import com.android.systemui.statusbar.CommandQueue
 import dagger.Lazy
 import javax.inject.Inject
 
@@ -43,11 +44,12 @@ class AuroraKeyFeedbackStartable @Inject constructor(
     private val windowManager: WindowManager,
     @Main private val mainHandler: Handler,
     qsHostLazy: Lazy<QSHost>,
+    commandQueueLazy: Lazy<CommandQueue>,
 ) : CoreStartable {
 
     private val overlay = AuroraKeyFeedbackOverlay(context, windowManager, mainHandler)
     private val haptics = AuroraKeyHaptics(context)
-    private val executor = AuroraKeyActionExecutor(context, mainHandler, qsHostLazy)
+    private val executor = AuroraKeyActionExecutor(context, mainHandler, qsHostLazy, commandQueueLazy)
 
     @Volatile
     private var config: AuroraKeyFeedbackConfig = AuroraKeyFeedbackConfig()

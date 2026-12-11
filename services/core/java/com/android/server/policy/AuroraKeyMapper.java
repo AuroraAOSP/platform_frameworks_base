@@ -17,10 +17,14 @@
 package com.android.server.policy;
 
 import android.app.ActivityManager;
+import android.app.ActivityOptions;
 import android.app.ActivityTaskManager;
+import android.app.WindowConfiguration;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.hardware.input.InputManager;
 import android.media.AudioManager;
@@ -35,12 +39,18 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 
+import com.android.server.LocalServices;
+import com.android.server.statusbar.StatusBarManagerInternal;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -52,21 +62,6 @@ import java.util.concurrent.TimeUnit;
  * <p>Intercepts physical keys directly in
  * {@link PhoneWindowManager#interceptKeyBeforeQueueing(KeyEvent, int)} with zero accessibility
  * service overhead and full screen-off support.
- *
- * <p>Supports:
- * <ul>
- *   <li>Live key recording ({@code Settings.Secure.aurora_keymap_recording = 1}).</li>
- *   <li>Single-key gestures (short, long, double, triple, repeat-on-hold) and multi-key combos
- *       (simultaneous chord & sequential combo) with per-rule thresholds.</li>
- *   <li>Precision constraints: screen (any/on/off), media (any/playing/not_playing),
- *       in-call (any/allow/block), and foreground app include/exclude lists.</li>
- *   <li>Consume vs pass-through interception control per rule.</li>
- *   <li>Macro action sequences covering QS tiles, apps, app shortcuts, deep links, AI assistants,
- *       media/volume/brightness, 3-state alert slider, system navigation/screenshot/split/freeform,
- *       key injection, broadcast/intent, and shell commands.</li>
- *   <li>Staged visual & haptic feedback broadcasts to SystemUI ({@code down}, {@code up},
- *       {@code trigger}, {@code repeat}) with per-rule haptic overrides.</li>
- * </ul>
  */
 final class AuroraKeyMapper {
     private static final String TAG = "AuroraKeyMapper";
@@ -76,6 +71,7 @@ final class AuroraKeyMapper {
     static final String ACTION_FEEDBACK = "org.auroraaosp.action.KEY_FEEDBACK";
     static final String ACTION_KEY_ACTION = "org.auroraaosp.action.KEY_ACTION";
     static final String ACTION_KEY_RECORDED = "org.auroraaosp.action.KEY_RECORDED";
+    static final String ACTION_TEST_RULE = "org.auroraaosp.action.KEY_TEST_RULE";
 
     private static final String PKG_SYSTEMUI = "com.android.systemui";
     private static final String PKG_SETTINGS = "com.android.settings";
@@ -132,8 +128,8 @@ final class AuroraKeyMapper {
     private long mConfigAt = 0L;
     private volatile boolean mRecording = false;
 
-    // Active single-key & multi-tap state
-    private final Set<Integer> mPressedKeys = new HashSet<>();
+    // Active single-key & multi-key state
+    private final Map<Integer, Long> mPressedKeyTimes = new HashMap<>();
     private final Set<Integer> mChordConsumedKeys = new HashSet<>();
     private int mDownKey = KeyEvent.KEYCODE_UNKNOWN;
     private boolean mDownInteractive = true;
@@ -155,10 +151,10 @@ final class AuroraKeyMapper {
     AuroraKeyMapper(Context context, Handler handler) {
         mContext = context;
         mHandler = handler;
-        registerObservers();
+        registerObserversAndReceivers();
     }
 
-    private void registerObservers() {
+    private void registerObserversAndReceivers() {
         try {
             ContentObserver observer = new ContentObserver(mHandler) {
                 @Override
@@ -174,8 +170,32 @@ final class AuroraKeyMapper {
                     Settings.Secure.getUriFor(SETTING_RECORDING), false, observer,
                     UserHandle.USER_ALL);
             refreshRecordingFlag();
+
+            BroadcastReceiver testReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (!ACTION_TEST_RULE.equals(intent.getAction())) return;
+                    final String ruleId = intent.getStringExtra("rule_id");
+                    if (ruleId == null || ruleId.isEmpty()) return;
+                    mConfigAt = 0L;
+                    loadConfigIfNeeded();
+                    for (Rule r : mRules) {
+                        if (ruleId.equals(r.id)) {
+                            triggerRule(r, r.keyCode);
+                            return;
+                        }
+                    }
+                }
+            };
+            mContext.registerReceiverAsUser(
+                    testReceiver,
+                    UserHandle.ALL,
+                    new IntentFilter(ACTION_TEST_RULE),
+                    android.Manifest.permission.WRITE_SECURE_SETTINGS,
+                    mHandler,
+                    Context.RECEIVER_EXPORTED);
         } catch (Exception e) {
-            Log.w(TAG, "Failed to register settings observers", e);
+            Log.w(TAG, "Failed to register settings observers/receivers", e);
         }
     }
 
@@ -225,9 +245,9 @@ final class AuroraKeyMapper {
         }
 
         if (down && !repeat) {
-            mPressedKeys.add(keyCode);
+            mPressedKeyTimes.put(keyCode, SystemClock.uptimeMillis());
 
-            // 2. Simultaneous chord check (e.g. VOL_UP + VOL_DOWN pressed together).
+            // 2. Simultaneous chord check (enforcing comboWindowMs between key presses).
             Rule chordRule = findMatchingChord(interactive);
             if (chordRule != null) {
                 cancelSingleKeyState();
@@ -288,7 +308,7 @@ final class AuroraKeyMapper {
         }
 
         // ACTION_UP
-        mPressedKeys.remove(keyCode);
+        mPressedKeyTimes.remove(keyCode);
 
         if (mChordConsumedKeys.remove(keyCode)) {
             if (mFeedbackEnabled && !"all".equals(mFeedbackTriggerMode)) {
@@ -440,21 +460,27 @@ final class AuroraKeyMapper {
     }
 
     private Rule findMatchingChord(boolean interactive) {
-        if (mPressedKeys.size() < 2) {
+        if (mPressedKeyTimes.size() < 2) {
             return null;
         }
         for (Rule r : mRules) {
             if (!r.enabled || !"chord".equals(r.gesture) || r.keys.length < 2) {
                 continue;
             }
+            long minDown = Long.MAX_VALUE;
+            long maxDown = Long.MIN_VALUE;
             boolean allDown = true;
             for (int k : r.keys) {
-                if (!mPressedKeys.contains(k)) {
+                Long t = mPressedKeyTimes.get(k);
+                if (t == null) {
                     allDown = false;
                     break;
                 }
+                if (t < minDown) minDown = t;
+                if (t > maxDown) maxDown = t;
             }
-            if (allDown && matchesConstraints(r, interactive)) {
+            if (allDown && (maxDown - minDown) <= r.comboWindowMs
+                    && matchesConstraints(r, interactive)) {
                 return r;
             }
         }
@@ -634,6 +660,15 @@ final class AuroraKeyMapper {
                 case "recents":
                     injectKey(KeyEvent.KEYCODE_APP_SWITCH);
                     break;
+                case "last_app":
+                    switchToLastApp();
+                    break;
+                case "split_screen":
+                    toggleSplitScreen();
+                    break;
+                case "freeform":
+                    launchTopAppInFreeform();
+                    break;
                 case "key":
                     injectKey(Integer.parseInt(step.arg.trim()));
                     break;
@@ -646,17 +681,14 @@ final class AuroraKeyMapper {
                 case "shell":
                     runShellCommand(step.arg);
                     break;
-                // Actions delegated to SystemUI (QS tiles, screenshots, shortcuts, shade, split/freeform)
+                // Actions delegated to SystemUI
                 case "qs_tile":
                 case "shortcut":
                 case "screenshot":
                 case "screenshot_partial":
                 case "power_menu":
-                case "last_app":
                 case "expand_notifications":
                 case "expand_qs":
-                case "split_screen":
-                case "freeform":
                     forwardToSystemUi(step.type, step.arg);
                     break;
                 default:
@@ -673,6 +705,53 @@ final class AuroraKeyMapper {
         intent.putExtra("action_type", actionType);
         intent.putExtra("action_arg", arg != null ? arg : "");
         mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
+    }
+
+    private void switchToLastApp() {
+        try {
+            List<ActivityManager.RunningTaskInfo> tasks =
+                    ActivityTaskManager.getService().getTasks(2);
+            if (tasks != null && tasks.size() >= 2) {
+                ActivityManager am = mContext.getSystemService(ActivityManager.class);
+                if (am != null) {
+                    am.moveTaskToFront(tasks.get(1).taskId, 0);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "switchToLastApp failed", e);
+        }
+    }
+
+    private void toggleSplitScreen() {
+        try {
+            StatusBarManagerInternal sbmi =
+                    LocalServices.getService(StatusBarManagerInternal.class);
+            if (sbmi != null) {
+                Method m = sbmi.getClass().getMethod("toggleSplitScreen");
+                m.invoke(sbmi);
+                return;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "toggleSplitScreen via StatusBarManagerInternal failed, delegating", e);
+        }
+        forwardToSystemUi("split_screen", "");
+    }
+
+    private void launchTopAppInFreeform() {
+        try {
+            List<ActivityManager.RunningTaskInfo> tasks =
+                    ActivityTaskManager.getService().getTasks(1);
+            if (tasks == null || tasks.isEmpty()) return;
+            Intent baseIntent = tasks.get(0).baseIntent;
+            if (baseIntent == null) return;
+            Intent launch = new Intent(baseIntent);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+            ActivityOptions opts = ActivityOptions.makeBasic();
+            opts.setLaunchWindowingMode(WindowConfiguration.WINDOWING_MODE_FREEFORM);
+            mContext.startActivityAsUser(launch, opts.toBundle(), UserHandle.CURRENT);
+        } catch (Exception e) {
+            Log.w(TAG, "launchTopAppInFreeform failed", e);
+        }
     }
 
     private void dispatchMedia(int keyCode) {
@@ -873,7 +952,6 @@ final class AuroraKeyMapper {
                 mFeedbackEnabled = visual.optBoolean("enabled", false);
                 mFeedbackTriggerMode = visual.optString("triggerMode", "mapped_only");
             } else {
-                // Backward compatibility with v1 config
                 mFeedbackEnabled = root.optBoolean("feedback", false);
                 mFeedbackTriggerMode = mFeedbackEnabled ? "mapped_only" : "off";
             }
@@ -960,7 +1038,6 @@ final class AuroraKeyMapper {
                 r.actions.add(step);
             }
         } else {
-            // Backward compatibility with v1 single-action schema
             ActionStep step = new ActionStep();
             step.type = o.optString("action", "none");
             step.arg = o.optString("arg", "");

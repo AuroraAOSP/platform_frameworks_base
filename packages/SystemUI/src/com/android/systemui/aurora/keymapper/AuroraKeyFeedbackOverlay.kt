@@ -24,30 +24,35 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Handler
+import android.os.IBinder
 import android.util.Log
 import android.view.Surface
+import android.view.SurfaceControl
 import android.view.View
 import android.view.WindowManager
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Full-screen non-touchable edge-deformation overlay for physical hardware keys.
  *
  * Supports three visual styles:
  * - `bulge`: iOS-style physical concave edge indentation pushing inward from the screen edge.
- * - `prism`: Prism Liquid Glass optical edge refraction + specular rim.
+ * - `prism`: Real-scene Prism Liquid Glass optical refraction via `SurfaceControl.setPostProcess`
+ *   (`SAMPLE_BEHIND`) with specular highlight rim, gracefully degrading to AGSL canvas glass if
+ *   post-process shaders are unavailable.
  * - `lightbar`: Minimal glowing edge capsule / breathing light bar.
- *
- * Automatically maps portrait side/yFraction to the current display rotation (0/90/180/270) and
- * detaches itself cleanly when idle (zero GPU/battery cost when no key is being pressed).
  */
 class AuroraKeyFeedbackOverlay(
     private val context: Context,
@@ -103,6 +108,7 @@ class AuroraKeyFeedbackOverlay(
         val view = overlayView ?: return
         overlayView = null
         view.cancelAnimations()
+        view.releasePrismLens()
         if (attached) {
             attached = false
             runCatching { windowManager.removeViewImmediate(view) }
@@ -162,7 +168,13 @@ class AuroraKeyFeedbackOverlay(
             style = Paint.Style.STROKE
         }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var prismShader: RuntimeShader? = null
+        private var prismCanvasShader: RuntimeShader? = null
+
+        // Real-scene SurfaceControl SAMPLE_BEHIND lens for Prism style
+        private var lensLayer: SurfaceControl? = null
+        private var lensParent: SurfaceControl? = null
+        private var sfShaderToken: IBinder? = null
+        private var sfShaderFailed = false
 
         val isIdle: Boolean
             get() = progress <= 0.005f && (springAnim?.isRunning != true)
@@ -194,6 +206,36 @@ class AuroraKeyFeedbackOverlay(
             progress = 0f
         }
 
+        fun releasePrismLens() {
+            lensLayer?.let { sc ->
+                runCatching {
+                    if (sc.isValid) {
+                        SurfaceControl.Transaction().use { it.remove(sc).apply() }
+                    }
+                }
+                sc.release()
+            }
+            lensLayer = null
+            lensParent = null
+            sfShaderToken?.let { token ->
+                runCatching { SurfaceControl.unregisterShader(token) }
+            }
+            sfShaderToken = null
+        }
+
+        private fun hidePrismLens() {
+            lensLayer?.let { sc ->
+                if (sc.isValid) {
+                    runCatching { SurfaceControl.Transaction().use { it.hide(sc).apply() } }
+                }
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            releasePrismLens()
+            super.onDetachedFromWindow()
+        }
+
         private fun animateTo(target: Float, stiffness: Float, damping: Float) {
             springAnim?.cancel()
             progressHolder.value = progress
@@ -213,7 +255,10 @@ class AuroraKeyFeedbackOverlay(
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (progress <= 0.005f || width <= 0 || height <= 0) return
+            if (progress <= 0.005f || width <= 0 || height <= 0) {
+                hidePrismLens()
+                return
+            }
             val density = resources.displayMetrics.density
             val depthPx = config.depthDp * density * progress
             val lengthPx = config.lengthDp * density
@@ -222,9 +267,15 @@ class AuroraKeyFeedbackOverlay(
             val edge = resolveRotatedEdge(position, rotation)
 
             when (config.style) {
-                "prism" -> drawPrismGlassBulge(canvas, edge, depthPx, lengthPx, density)
-                "lightbar" -> drawLightBar(canvas, edge, depthPx, lengthPx, cornerPx, density)
-                else -> drawEdgeBulge(canvas, edge, depthPx, lengthPx, density)
+                "prism" -> drawPrismGlassBulge(canvas, edge, depthPx, lengthPx, cornerPx, density)
+                "lightbar" -> {
+                    hidePrismLens()
+                    drawLightBar(canvas, edge, depthPx, lengthPx, cornerPx, density)
+                }
+                else -> {
+                    hidePrismLens()
+                    drawEdgeBulge(canvas, edge, depthPx, lengthPx, density)
+                }
             }
         }
 
@@ -304,6 +355,114 @@ class AuroraKeyFeedbackOverlay(
             }
         }
 
+        private fun computeLensRect(edge: ResolvedEdge, depth: Float, length: Float): Rect {
+            val halfLen = (length * 0.62f).roundToInt()
+            val d = depth.roundToInt().coerceAtLeast(4)
+            return when (edge.edge) {
+                PhysicalEdge.RIGHT -> {
+                    val cy = (height * edge.fraction).roundToInt()
+                    Rect(
+                        (width - d).coerceAtLeast(0),
+                        (cy - halfLen).coerceAtLeast(0),
+                        width,
+                        (cy + halfLen).coerceAtMost(height),
+                    )
+                }
+                PhysicalEdge.LEFT -> {
+                    val cy = (height * edge.fraction).roundToInt()
+                    Rect(
+                        0,
+                        (cy - halfLen).coerceAtLeast(0),
+                        d.coerceAtMost(width),
+                        (cy + halfLen).coerceAtMost(height),
+                    )
+                }
+                PhysicalEdge.TOP -> {
+                    val cx = (width * edge.fraction).roundToInt()
+                    Rect(
+                        (cx - halfLen).coerceAtLeast(0),
+                        0,
+                        (cx + halfLen).coerceAtMost(width),
+                        d.coerceAtMost(height),
+                    )
+                }
+                PhysicalEdge.BOTTOM -> {
+                    val cx = (width * edge.fraction).roundToInt()
+                    Rect(
+                        (cx - halfLen).coerceAtLeast(0),
+                        (height - d).coerceAtLeast(0),
+                        (cx + halfLen).coerceAtMost(width),
+                        height,
+                    )
+                }
+            }
+        }
+
+        private fun applySurfacePrismLens(
+            edge: ResolvedEdge,
+            depth: Float,
+            length: Float,
+            cornerRadius: Float,
+            density: Float,
+            effAlpha: Float,
+        ): Boolean {
+            if (sfShaderFailed) return false
+            val parentSc = viewRootImpl?.surfaceControl ?: return false
+            if (!parentSc.isValid) return false
+            val rect = computeLensRect(edge, depth, length)
+            if (rect.width() < 4 || rect.height() < 4) return false
+
+            return runCatching {
+                val token = sfShaderToken ?: SurfaceControl.registerShader(
+                    "AuroraKeyEdgePrism",
+                    SF_PRISM_EDGE_SHADER,
+                )?.also { sfShaderToken = it } ?: run {
+                    sfShaderFailed = true
+                    return false
+                }
+                if (lensParent !== parentSc || lensLayer == null || lensLayer?.isValid != true) {
+                    lensLayer?.release()
+                    lensLayer = SurfaceControl.Builder()
+                        .setName("AuroraKeyEdgePrism")
+                        .setParent(parentSc)
+                        .setEffectLayer()
+                        .setHidden(true)
+                        .build()
+                    lensParent = parentSc
+                }
+                val sc = lensLayer ?: return false
+                val radius = min(cornerRadius, min(rect.width(), rect.height()) * 0.5f)
+                val refractionPx = -(18f * density * config.prismRefraction * min(progress, 1.2f))
+                val blurPx = (8f * density * min(progress, 1f)).roundToInt().coerceIn(1, 32)
+                val uniforms = ByteBuffer.allocate(32).order(ByteOrder.nativeOrder())
+                    .putFloat(rect.width().toFloat())
+                    .putFloat(rect.height().toFloat())
+                    .putFloat(radius)
+                    .putFloat(refractionPx)
+                    .putFloat(Color.red(config.color) / 255f)
+                    .putFloat(Color.green(config.color) / 255f)
+                    .putFloat(Color.blue(config.color) / 255f)
+                    .putFloat(effAlpha)
+                    .array()
+                SurfaceControl.Transaction().use { tx ->
+                    tx.setLayer(sc, -1)
+                        .setPosition(sc, rect.left.toFloat(), rect.top.toFloat())
+                        .setWindowCrop(sc, rect.width(), rect.height())
+                        .setCornerRadius(sc, radius)
+                        .setBackgroundBlurRadius(sc, blurPx)
+                        .setPostProcess(sc, token, uniforms, SurfaceControl.Transaction.SAMPLE_BEHIND)
+                        .setAlpha(sc, effAlpha)
+                        .show(sc)
+                        .apply()
+                }
+                true
+            }.onFailure {
+                Log.w(TAG, "SurfaceControl Prism edge lens unavailable, using canvas fallback", it)
+                sfShaderFailed = true
+                hidePrismLens()
+            }.getOrDefault(false)
+        }
+
         private fun drawEdgeBulge(
             canvas: Canvas,
             edge: ResolvedEdge,
@@ -333,27 +492,31 @@ class AuroraKeyFeedbackOverlay(
             edge: ResolvedEdge,
             depth: Float,
             length: Float,
+            cornerRadius: Float,
             density: Float,
         ) {
             buildBulgePath(edge, depth, length)
             val effAlpha = (config.alpha * min(progress, 1f)).coerceIn(0f, 1f)
-            val sh = obtainPrismShader()
-            if (sh != null) {
-                sh.setFloatUniform("uSize", width.toFloat(), height.toFloat())
-                sh.setFloatUniform("uRefraction", config.prismRefraction)
-                sh.setFloatUniform("uAlpha", effAlpha)
-                fillPaint.shader = sh
-                fillPaint.alpha = 255
-                canvas.drawPath(path, fillPaint)
-                fillPaint.shader = null
-            } else {
-                drawEdgeBulge(canvas, edge, depth, length, density)
-                return
+            val hasRealBackdrop = applySurfacePrismLens(edge, depth, length, cornerRadius, density, effAlpha)
+            if (!hasRealBackdrop) {
+                val sh = obtainPrismCanvasShader()
+                if (sh != null) {
+                    sh.setFloatUniform("uSize", width.toFloat(), height.toFloat())
+                    sh.setFloatUniform("uRefraction", config.prismRefraction)
+                    sh.setFloatUniform("uAlpha", effAlpha)
+                    fillPaint.shader = sh
+                    fillPaint.alpha = 255
+                    canvas.drawPath(path, fillPaint)
+                    fillPaint.shader = null
+                } else {
+                    drawEdgeBulge(canvas, edge, depth, length, density)
+                    return
+                }
             }
 
-            // Specular optical highlight along the inner edge
-            rimPaint.strokeWidth = 1.4f * density
-            rimPaint.color = Color.argb((effAlpha * 165f).toInt(), 255, 255, 255)
+            // Crisp specular optical rim drawn on top of real refracted glass
+            rimPaint.strokeWidth = 1.5f * density
+            rimPaint.color = Color.argb((effAlpha * 185f).toInt(), 255, 255, 255)
             canvas.drawPath(path, rimPaint)
         }
 
@@ -394,23 +557,29 @@ class AuroraKeyFeedbackOverlay(
             val b = Color.blue(config.color)
             val glowColor = if (r + g + b < 90) Color.rgb(180, 215, 255) else config.color
 
-            glowPaint.color = Color.argb((effAlpha * 140f).toInt(), Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor))
+            glowPaint.color = Color.argb(
+                (effAlpha * 140f).toInt(),
+                Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor),
+            )
             glowPaint.maskFilter = BlurMaskFilter(thickness * 1.8f, BlurMaskFilter.Blur.NORMAL)
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, glowPaint)
 
             fillPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 Color.argb((effAlpha * 235f).toInt(), 255, 255, 255),
-                Color.argb((effAlpha * 220f).toInt(), Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)),
+                Color.argb(
+                    (effAlpha * 220f).toInt(),
+                    Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor),
+                ),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, fillPaint)
             fillPaint.shader = null
         }
 
-        private fun obtainPrismShader(): RuntimeShader? =
-            prismShader ?: runCatching {
-                RuntimeShader(PRISM_EDGE_SHADER).also { prismShader = it }
+        private fun obtainPrismCanvasShader(): RuntimeShader? =
+            prismCanvasShader ?: runCatching {
+                RuntimeShader(CANVAS_PRISM_EDGE_SHADER).also { prismCanvasShader = it }
             }.getOrNull()
     }
 
@@ -420,7 +589,32 @@ class AuroraKeyFeedbackOverlay(
         private const val AUTO_RELEASE_MS = 900L
         private const val PREVIEW_HOLD_MS = 380L
 
-        private val PRISM_EDGE_SHADER = """
+        // Real-scene SAMPLE_BEHIND optical refraction shader for SurfaceControl.setPostProcess
+        private val SF_PRISM_EDGE_SHADER = """
+            uniform shader inLayer;
+            uniform float4 geometry; // (w, h, radius, refractionPx NEGATIVE)
+            uniform float4 tint;     // (r, g, b, alpha)
+
+            half4 main(float2 coord) {
+                float2 size = max(geometry.xy, float2(2.0));
+                float2 halfSize = size * 0.5;
+                float2 centered = coord - halfSize;
+                float2 norm = centered / max(halfSize, float2(1.0));
+                float dist = length(norm);
+                float2 dir = dist > 0.001 ? (norm / dist) : float2(0.0, -1.0);
+                float bend = smoothstep(0.2, 1.0, dist) * geometry.w;
+                float2 samplePt = clamp(coord + dir * bend, float2(0.0), size - 1.0);
+                half4 bg = inLayer.eval(samplePt);
+                half lum = dot(bg.rgb, half3(0.213, 0.715, 0.072));
+                half3 c = clamp(mix(half3(lum), bg.rgb, half(1.35)), half3(0.0), half3(1.0));
+                c = mix(c, half3(tint.rgb), half(0.18));
+                float rim = smoothstep(0.75, 1.0, dist);
+                c = clamp(c + half3(rim * 0.28), half3(0.0), half3(1.0));
+                return half4(c, half(1.0));
+            }
+        """.trimIndent()
+
+        private val CANVAS_PRISM_EDGE_SHADER = """
             uniform float2 uSize;
             uniform float uRefraction;
             uniform float uAlpha;
