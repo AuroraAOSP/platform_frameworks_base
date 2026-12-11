@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="weather_image_max_size">24dp</dimen>
+    <string name="weather_condition_clear">晴</string>
+    <string name="weather_condition_clouds">多云</string>
+    <string name="weather_condition_rain">雨</string>
+    <string name="weather_condition_snow">雪</string>
+    <string name="weather_condition_storm">雷阵雨</string>
+    <string name="weather_condition_wind">大风</string>
+    <string name="weather_condition_mist">雾</string>
+</resources>

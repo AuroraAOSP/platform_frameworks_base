@@ -6627,4 +6627,23 @@
   <!-- Disable the Video Capability over IWLAN when Wi-Fi Calling is turned off  -->
   <java-symbol type="bool" name="config_disable_video_capability_when_wfc_off" />
   <java-symbol type="string" name="moment_launch_disabled" />
+
+  <!-- Aurora Thermal Runaway Guard -->
+  <java-symbol type="integer" name="config_auroraThermalGuardSampleIntervalSec" />
+  <java-symbol type="integer" name="config_auroraThermalGuardNotifyEscalationSec" />
+  <java-symbol type="integer" name="config_auroraThermalGuardCountdownSec" />
+  <java-symbol type="integer" name="config_auroraThermalGuardActiveUserWindowSec" />
+  <java-symbol type="integer" name="config_auroraThermalGuardMinFloorDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardRise60sDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardRise180sDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardBatHighFloorDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardBatHighRise180sDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeGraceSec" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeGraceCeilingDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeFloorDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeRise180sDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeAbsHighDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardChargeAbsRise120sDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardUsbHighDeciC" />
+  <java-symbol type="integer" name="config_auroraThermalGuardUsbRise120sDeciC" />
   </resources>

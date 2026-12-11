@@ -24,13 +24,16 @@ import com.android.systemui.keyguard.domain.interactor.KeyguardClockInteractor
 import com.android.systemui.keyguard.qualifiers.KeyguardRootView
 import com.android.systemui.keyguard.ui.composable.LockscreenContent
 import com.android.systemui.keyguard.ui.composable.LockscreenScene
+import com.android.systemui.keyguard.ui.composable.clock.CosFluidClockFace
 import com.android.systemui.keyguard.ui.composable.elements.ElementProviderModule
 import com.android.systemui.keyguard.ui.composable.elements.LockscreenElements
 import com.android.systemui.keyguard.ui.viewmodel.LockscreenBehindScrimViewModel
 import com.android.systemui.keyguard.ui.viewmodel.LockscreenContentViewModel
 import com.android.systemui.keyguard.ui.viewmodel.LockscreenFrontScrimViewModel
+import com.android.systemui.prism.LockscreenClockFace
 import com.android.systemui.scene.ui.composable.Scene
 import dagger.Binds
+import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoSet
@@ -40,6 +43,10 @@ import javax.inject.Provider
 interface LockscreenSceneModule {
 
     @Binds @IntoSet fun lockscreenScene(scene: LockscreenScene): Scene
+
+    @BindsOptionalOf fun optionalLockscreenClockFace(): LockscreenClockFace
+
+    @Binds fun lockscreenClockFace(impl: CosFluidClockFace): LockscreenClockFace
 
     companion object {
         @Provides
@@ -57,6 +64,7 @@ interface LockscreenSceneModule {
             lockscreenElements: LockscreenElements,
             clockInteractor: KeyguardClockInteractor,
             interactionJankMonitor: InteractionJankMonitor,
+            clockFace: LockscreenClockFace,
         ): LockscreenContent {
             return LockscreenContent(
                 viewModelFactory,
@@ -65,6 +73,7 @@ interface LockscreenSceneModule {
                 lockscreenElements,
                 clockInteractor,
                 interactionJankMonitor,
+                clockFace,
             )
         }
     }

@@ -33,6 +33,7 @@ filegroup {
 filegroup {
     name: "services.core-aidl-sources",
     srcs: [
+        "java/com/android/server/aurorazerotier/IZeroTierRouteBridge.aidl",
         ":dumpstate_aidl",
         ":framework_native_aidl",
         ":gsiservice_aidl",

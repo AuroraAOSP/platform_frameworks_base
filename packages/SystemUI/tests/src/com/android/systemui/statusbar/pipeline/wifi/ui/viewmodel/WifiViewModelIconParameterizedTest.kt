@@ -79,6 +79,8 @@ internal class WifiViewModelIconParameterizedTest(private val testCase: TestCase
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        org.mockito.Mockito.`when`(connectivityConstants.networkActivityHidden)
+            .thenReturn(kotlinx.coroutines.flow.flowOf(false))
         airplaneModeRepository = kosmos.airplaneModeRepository
         connectivityRepository = kosmos.connectivityRepository.fake
         wifiRepository = FakeWifiRepository()

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="prism_clock_picker_title">锁屏时钟样式</string>
+    <string name="prism_clock_picker_default">AOSP 默认（大时钟）</string>
+    <string name="prism_clock_picker_default_preview">AOSP 大时钟 —— 系统原生锁屏时钟。</string>
+</resources>

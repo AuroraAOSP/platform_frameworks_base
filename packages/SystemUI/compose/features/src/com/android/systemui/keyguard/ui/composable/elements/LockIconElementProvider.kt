@@ -20,6 +20,7 @@ import android.content.Context
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -37,6 +39,7 @@ import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ElementContentScope
+import com.android.systemui.biometrics.UdfpsController
 import com.android.systemui.customization.clocks.R as clocksR
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
@@ -56,6 +59,8 @@ import com.android.systemui.plugins.keyguard.ui.composable.elements.BaseLockscre
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElement
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementKeys
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementProvider
+import com.android.systemui.prism.PrismGlassSupport
+import com.android.systemui.prism.PrismUdfpsOverlay
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenScope
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeDisplayAware
@@ -85,6 +90,7 @@ constructor(
     private val falsingManager: Lazy<FalsingManager>,
     private val vibratorHelper: Lazy<VibratorHelper>,
     private val msdlPlayer: Lazy<MSDLPlayer>,
+    private val udfpsController: Lazy<UdfpsController>,
     @LongPressTouchLog private val logBuffer: LogBuffer,
 ) : LockscreenElementProvider {
     override val elements: List<LockscreenElement> by lazy { listOf(LockIconElement()) }
@@ -104,6 +110,10 @@ constructor(
     fun LockIcon(modifier: Modifier = Modifier, overrideColor: Color? = null) {
         val lockIconBounds = rememberLockIconBounds()
         val (disposable, setDisposable) = remember { mutableStateOf<DisposableHandle?>(null) }
+        // Staged Prism packs may replace the stock fingerprint affordance; the overlay is layered
+        // inside the same container so position, alpha and long-press handling stay AOSP-owned.
+        val udfpsSupported: Boolean by
+            deviceEntryIconViewModel.get().isUdfpsSupported.collectAsStateWithLifecycle()
 
         AndroidView(
             factory = { context ->
@@ -130,6 +140,9 @@ constructor(
                         )
                     }
             },
+            update = { view ->
+                PrismUdfpsOverlay.attach(view.context, view, udfpsController.get(), udfpsSupported)
+            },
             modifier =
                 modifier.layout { measurable, _ ->
                     val placeable =
@@ -153,7 +166,10 @@ constructor(
                         placeable.place(0, 0)
                     }
                 },
-            onRelease = { disposable?.dispose() },
+            onRelease = { view ->
+                disposable?.dispose()
+                PrismUdfpsOverlay.detach(view, udfpsController.get())
+            },
         )
     }
 
@@ -236,3 +252,4 @@ constructor(
         private const val TAG = "LockSection"
     }
 }
+

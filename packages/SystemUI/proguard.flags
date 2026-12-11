@@ -12,3 +12,23 @@
 # Google rules
 -keep class android.hardware.** { *; }
 -keep class com.google.** { *; }
+
+# Axion lock-screen widgets are reached through the KeyguardSection/KeyguardBlueprint
+# dispatch and Dagger providers. Keep the implementation so R8 does not reduce it to a
+# field-only shell that fails at lock-screen inflation.
+-keep class com.android.systemui.lockscreen.** { *; }
+-keep class com.android.systemui.keyguard.ui.view.layout.sections.KeyguardWidgetViewSection { *; }
+
+# Prism UDFPS affordance: the overlay is reached through a Dagger-provided KeyguardSection and a
+# finger-down callback, neither of which R8 can see through, so it reduces the chain away.
+-keep class com.android.systemui.keyguard.ui.view.layout.sections.PrismUdfpsSection { *; }
+-keep class com.android.systemui.prism.PrismUdfpsOverlayView { *; }
+-keep class com.android.systemui.prism.PrismUdfpsIcon { *; }
+-keep class com.android.systemui.prism.PrismUdfpsProvider { *; }
+
+# Prism liquid glass: the plate is created from Compose/Dagger paths and only reached through
+# layout callbacks, so keep the engine and its shader holder intact.
+-keep class com.android.systemui.prism.PrismLiquidGlass { *; }
+-keep class com.android.systemui.prism.PrismGlassSupport { *; }
+-keep class com.android.systemui.prism.PrismGlassConfig { *; }
+-keep class com.android.systemui.lockscreen.PrismGlassStartable { *; }

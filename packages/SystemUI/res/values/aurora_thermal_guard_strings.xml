@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 AuroraAOSP
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="aurora_thermal_guard_notify_title">Device temperature rising rapidly</string>
+    <string name="aurora_thermal_guard_notify_text">Current temp %1$s. If unattended for 1 minute, a 60-second shutdown countdown will begin to prevent overheating.</string>
+    <string name="aurora_thermal_guard_notify_text_charging">Charging temperature rising rapidly (%1$s). Check if the phone is covered. A 60-second shutdown countdown will start in 1 minute if unattended.</string>
+    <string name="aurora_thermal_guard_action_ignore">Ignore</string>
+    <string name="aurora_thermal_guard_action_cancel_ignore">Cancel &amp; ignore</string>
+    <string name="aurora_thermal_guard_action_shutdown_now">Shut down now</string>
+    <string name="aurora_thermal_guard_countdown_title">Overheating protection shutdown</string>
+    <string name="aurora_thermal_guard_countdown_message">Device temperature is rising rapidly (%1$s). To protect your device, it will shut down automatically in %2$d seconds.</string>
+    <string name="aurora_thermal_guard_countdown_message_charging">Charging temperature is rising rapidly (%1$s). To protect your device, it will shut down automatically in %2$d seconds.</string>
+    <string name="aurora_thermal_guard_countdown_dry_run_suffix">\n(Dry-run mode: actual shutdown skipped)</string>
+</resources>

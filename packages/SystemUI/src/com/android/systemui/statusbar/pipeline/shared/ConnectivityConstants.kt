@@ -22,8 +22,11 @@ import com.android.systemui.Dumpable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.res.R
+import com.android.systemui.shared.settings.data.repository.SecureSettingsRepository
 import java.io.PrintWriter
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * An object storing constants that are used for calculating connectivity icons.
@@ -36,12 +39,21 @@ interface ConnectivityConstants {
 
     /** True if we should show the activityIn/activityOut icons and false otherwise */
     val shouldShowActivityConfig: Boolean
+
+    /** User preference; default keeps the device's existing activity indicator policy. */
+    val networkActivityHidden: Flow<Boolean>
+        get() = flowOf(false)
 }
 
 @SysUISingleton
 class ConnectivityConstantsImpl
 @Inject
-constructor(context: Context, dumpManager: DumpManager, telephonyManager: TelephonyManager) :
+constructor(
+    context: Context,
+    dumpManager: DumpManager,
+    telephonyManager: TelephonyManager,
+    secureSettingsRepository: SecureSettingsRepository,
+) :
     ConnectivityConstants, Dumpable {
     init {
         dumpManager.registerNormalDumpable("ConnectivityConstants", this)
@@ -50,6 +62,9 @@ constructor(context: Context, dumpManager: DumpManager, telephonyManager: Teleph
     override val hasDataCapabilities = telephonyManager.isDataCapable
 
     override val shouldShowActivityConfig = context.resources.getBoolean(R.bool.config_showActivity)
+
+    override val networkActivityHidden =
+        secureSettingsRepository.boolSetting("aurora_hide_network_activity", false)
 
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         pw.apply {

@@ -22,7 +22,14 @@ import static android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
 import static android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
 import static android.view.WindowManager.LayoutParams.TYPE_STATUS_BAR_SUB_PANEL;
 import static android.view.WindowManager.ScreenshotSource.SCREENSHOT_GLOBAL_ACTIONS;
+import static android.view.WindowManager.TAKE_SCREENSHOT_FULLSCREEN;
+import static android.view.WindowManager.TAKE_SCREENSHOT_SELECTED_REGION;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_2BUTTON;
+
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import com.android.systemui.globalactions.compose.AuroraPowerMenuComposeDialog;
+import com.android.systemui.globalactions.compose.AuroraPowerMenuConfig;
 
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.SOME_AUTH_REQUIRED_AFTER_USER_REQUEST;
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.STRONG_AUTH_NOT_REQUIRED;
@@ -304,6 +311,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
     @VisibleForTesting
     @Nullable
     ActionsDialogLiteDelegate mDelegate;
+    @Nullable
+    private AuroraPowerMenuComposeDialog mComposeDialog;
+    private boolean mTorchEnabled = false;
 
     private Action mSilentModeAction;
     private ToggleAction mAirplaneModeOn;
@@ -475,6 +485,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                         mUiEventLogger.log(GlobalActionsEvent.GA_CLOSE_TIMEOUT);
                         // fallthrough
                     case MESSAGE_DISMISS:
+                        if (mComposeDialog != null) {
+                            mComposeDialog.dismiss();
+                            mComposeDialog = null;
+                        }
                         if (mDelegate != null) {
                             if (SYSTEM_DIALOG_REASON_DREAM.equals(msg.obj)) {
                                 // Hide instantly.
@@ -566,6 +580,11 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             @Nullable Expandable expandable, int displayId) {
         mKeyguardShowing = keyguardShowing;
         mDeviceProvisioned = isDeviceProvisioned;
+        if (mComposeDialog != null && mComposeDialog.isShowing()) {
+            mComposeDialog.dismiss();
+            mComposeDialog = null;
+            return;
+        }
         if (mDelegate != null && mDelegate.isShowing()) {
             // In order to force global actions to hide on the same affordance press, we must
             // register a call to onGlobalActionsShown() first to prevent the default actions
@@ -597,7 +616,8 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
     ) {
         mKeyguardShowing = keyguardShowing;
         mDeviceProvisioned = isDeviceProvisioned;
-        if (mDelegate == null || !mDelegate.isShowing()) {
+        if ((mComposeDialog == null || !mComposeDialog.isShowing())
+                && (mDelegate == null || !mDelegate.isShowing())) {
             handleShow(expandable, displayId);
         }
     }
@@ -611,6 +631,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
     }
 
     private void handleShow(@Nullable Expandable expandable, int displayId) {
+        if (AuroraPowerMenuConfig.useComposeDialog(mContext)) {
+            handleShowCompose(displayId);
+            return;
+        }
         SystemUIDialog dialog = createDialog(displayId);
         prepareDialog();
 
@@ -633,6 +657,53 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         rescheduleBurnInTimeout(mGlobalActionDialogTimeout);
     }
 
+    private void handleShowCompose(int displayId) {
+        final Context context = getContextForDisplay(displayId);
+        initDialogItems();
+        refreshSilentMode();
+        mAirplaneModeOn.updateState(mAirplaneState);
+
+        List<Action> allActions = new ArrayList<>();
+        allActions.addAll(mItems);
+        allActions.addAll(mOverflowItems);
+        allActions.addAll(mPowerItems);
+
+        mComposeDialog = new AuroraPowerMenuComposeDialog(
+                context,
+                allActions,
+                shouldShowRestartSubmenu(mContext),
+                action -> {
+                    action.onPress();
+                    return kotlin.Unit.INSTANCE;
+                },
+                action -> {
+                    if (action instanceof LongPressAction) {
+                        return ((LongPressAction) action).onLongPress();
+                    }
+                    return false;
+                },
+                reason -> {
+                    mWindowManagerFuncs.reboot(false, reason);
+                    return kotlin.Unit.INSTANCE;
+                },
+                () -> {
+                    mWindowManagerFuncs.onGlobalActionsHidden();
+                    Process.killProcess(Process.myPid());
+                    return kotlin.Unit.INSTANCE;
+                },
+                () -> {
+                    mComposeDialog = null;
+                    mWindowManagerFuncs.onGlobalActionsHidden();
+                    return kotlin.Unit.INSTANCE;
+                },
+                null
+        );
+        mUserTracker.addCallback(mOnUserSwitched, mBackgroundExecutor);
+        mComposeDialog.show();
+        mWindowManagerFuncs.onGlobalActionsShown();
+        rescheduleBurnInTimeout(mGlobalActionDialogTimeout);
+    }
+
     private boolean shouldShowAction(Action action) {
         if (mKeyguardShowing && !action.showDuringKeyguard()) {
             return false;
@@ -648,8 +719,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 Settings.System.ADVANCED_REBOOT, 0, UserHandle.USER_CURRENT) == 1;
         boolean keyguardLocked =
                 mKeyguardStateController.isShowing() && mKeyguardStateController.isMethodSecure();
+        boolean securedAllowed = AuroraPowerMenuConfig.isAdvancedRebootSecuredAllowed(context);
         boolean isPrimaryUser = mUserTracker.getUserId() == UserHandle.USER_SYSTEM;
-        return advancedRebootEnabled && !keyguardLocked && isPrimaryUser;
+        return advancedRebootEnabled && (!keyguardLocked || securedAllowed) && isPrimaryUser;
     }
 
     /**
@@ -707,7 +779,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         mPowerItems.clear();
         mRestartItems.clear();
 
-        List<GlobalActionType> actionTypes = mInteractor.getPossibleGlobalActions();
+        List<GlobalActionType> customActions = AuroraPowerMenuConfig.getUserActions(mContext);
+        List<GlobalActionType> actionTypes =
+                customActions != null ? customActions : mInteractor.getPossibleGlobalActions();
         String[] restartActions = getRestartActions();
 
         ShutDownAction shutdownAction = new ShutDownAction();
@@ -781,6 +855,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                     break;
                 case SCREENSHOT:
                     addIfShouldShowAction(tempActions, new ScreenshotAction());
+                    break;
+                case TORCH:
+                    addIfShouldShowAction(tempActions, new TorchAction());
                     break;
                 case LOGOUT:
                     if (mLogoutInteractor.isLogoutEnabled().getValue()) {
@@ -1307,7 +1384,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
     }
 
     @VisibleForTesting
-    class ScreenshotAction extends SinglePressAction {
+    class ScreenshotAction extends SinglePressAction implements LongPressAction {
         ScreenshotAction() {
             super(com.android.systemui.res.R.drawable.ic_global_actions_screenshot,
                     R.string.global_action_screenshot);
@@ -1322,11 +1399,22 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             mHandler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    mScreenshotHelper.takeScreenshot(SCREENSHOT_GLOBAL_ACTIONS, mHandler, null);
+                    mScreenshotHelper.takeScreenshot(
+                            TAKE_SCREENSHOT_FULLSCREEN, SCREENSHOT_GLOBAL_ACTIONS, mHandler, null);
                     mMetricsLogger.action(MetricsEvent.ACTION_SCREENSHOT_POWER_MENU);
                     mUiEventLogger.log(GlobalActionsEvent.GA_SCREENSHOT_PRESS);
                 }
             }, mDialogPressDelay);
+        }
+
+        @Override
+        public boolean onLongPress() {
+            mHandler.postDelayed(() -> {
+                mScreenshotHelper.takeScreenshot(
+                        TAKE_SCREENSHOT_SELECTED_REGION, SCREENSHOT_GLOBAL_ACTIONS, mHandler, null);
+                mMetricsLogger.action(MetricsEvent.ACTION_SCREENSHOT_POWER_MENU);
+            }, mDialogPressDelay);
+            return true;
         }
 
         @Override
@@ -1341,14 +1429,53 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
 
         @Override
         public boolean shouldShow() {
-            // Include screenshot in power menu for legacy nav because it is not accessible
-            // through Recents in that mode
-            return is2ButtonNavigationEnabled();
+            // Include screenshot when user enabled it in custom power menu or on legacy nav
+            return AuroraPowerMenuConfig.hasCustomScreenshot(mContext)
+                    || is2ButtonNavigationEnabled();
         }
 
         boolean is2ButtonNavigationEnabled() {
             return NAV_BAR_MODE_2BUTTON == mContext.getResources().getInteger(
                     com.android.internal.R.integer.config_navBarInteractionMode);
+        }
+    }
+
+    private final class TorchAction extends SinglePressAction {
+        TorchAction() {
+            super(com.android.systemui.res.R.drawable.qs_flashlight_icon_on,
+                    com.android.systemui.res.R.string.aurora_power_menu_torch);
+        }
+
+        @Override
+        public void onPress() {
+            try {
+                CameraManager cm = mContext.getSystemService(CameraManager.class);
+                if (cm == null) return;
+                for (String cameraId : cm.getCameraIdList()) {
+                    CameraCharacteristics chars = cm.getCameraCharacteristics(cameraId);
+                    Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                    if (Boolean.TRUE.equals(hasFlash)
+                            && facing != null
+                            && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                        mTorchEnabled = !mTorchEnabled;
+                        cm.setTorchMode(cameraId, mTorchEnabled);
+                        break;
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to toggle torch from power menu", e);
+            }
+        }
+
+        @Override
+        public boolean showDuringKeyguard() {
+            return true;
+        }
+
+        @Override
+        public boolean showBeforeProvisioning() {
+            return false;
         }
     }
 

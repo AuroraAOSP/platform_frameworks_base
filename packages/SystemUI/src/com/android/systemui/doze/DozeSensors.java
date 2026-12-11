@@ -808,13 +808,18 @@ public class DozeSensors {
         }
 
         protected boolean enabledBySetting() {
-            if (!mConfig.enabled(mSelectedUserInteractor.getSelectedUserId())) {
+            final int user = mSelectedUserInteractor.getSelectedUserId();
+            if (Settings.Secure.DOZE_PICK_UP_GESTURE.equals(mSetting)
+                    && mSecureSettings.getIntForUser(
+                            AuroraAodBrightnessMath.KEY_LIFT_TO_SHOW, 1, user) != 0) {
+                return true;
+            }
+            if (!mConfig.enabled(user)) {
                 return false;
             } else if (TextUtils.isEmpty(mSetting)) {
                 return true;
             }
-            return mSecureSettings.getIntForUser(mSetting, mSettingDefault ? 1 : 0,
-                    mSelectedUserInteractor.getSelectedUserId()) != 0;
+            return mSecureSettings.getIntForUser(mSetting, mSettingDefault ? 1 : 0, user) != 0;
         }
 
         @Override
@@ -872,6 +877,11 @@ public class DozeSensors {
             if (mConfigured && !TextUtils.isEmpty(mSetting)) {
                 mSecureSettings.registerContentObserverForUserAsync(
                         mSetting, mSettingsObserver, UserHandle.USER_ALL);
+                if (Settings.Secure.DOZE_PICK_UP_GESTURE.equals(mSetting)) {
+                    mSecureSettings.registerContentObserverForUserAsync(
+                            AuroraAodBrightnessMath.KEY_LIFT_TO_SHOW,
+                            mSettingsObserver, UserHandle.USER_ALL);
+                }
             }
         }
 

@@ -17,6 +17,7 @@
 package com.android.systemui.doze.dagger;
 
 import com.android.systemui.Flags;
+import com.android.systemui.aurora.burnincare.OledBurnInCareDozePart;
 import com.android.systemui.doze.DozeAuthRemover;
 import com.android.systemui.doze.DozeBrightnessHostForwarder;
 import com.android.systemui.doze.DozeDockHandler;
@@ -75,7 +76,8 @@ public abstract class DozeModule {
             DozeScreenBrightness dozeScreenBrightness, DozeWallpaperState dozeWallpaperState,
             DozeDockHandler dozeDockHandler, DozeMinMode dozeMinMode,
             DozeAuthRemover dozeAuthRemover,
-            DozeSuppressor dozeSuppressor, DozeTransitionListener dozeTransitionListener) {
+            DozeSuppressor dozeSuppressor, DozeTransitionListener dozeTransitionListener,
+            OledBurnInCareDozePart oledBurnInCareDozePart) {
         List<DozeMachine.Part> parts = new ArrayList<>();
         parts.add(dozePauser);
         parts.add(dozeFalsingManagerAdapter);
@@ -88,6 +90,7 @@ public abstract class DozeModule {
         parts.add(dozeAuthRemover);
         parts.add(dozeSuppressor);
         parts.add(dozeTransitionListener);
+        parts.add(oledBurnInCareDozePart);
 
         if (Flags.enableMinmode()) {
             parts.add(dozeMinMode);

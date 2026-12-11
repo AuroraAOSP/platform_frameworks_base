@@ -330,6 +330,8 @@ public class DozeMachine {
 
         updatePulseReason(newState, oldState, pulseReason);
         performTransitionOnComponents(oldState, newState);
+        com.android.systemui.prism.PrismAodWallpaperController.onStateTransition(
+                this, oldState, newState, pulseReason);
         updateWakeLockState(newState);
 
         resolveIntermediateState(newState);
@@ -458,7 +460,8 @@ public class DozeMachine {
                     nextState = State.FINISH;
                 } else if (mDockManager.isDocked()) {
                     nextState = mDockManager.isHidden() ? State.DOZE : State.DOZE_AOD_DOCKED;
-                } else if (mAmbientDisplayConfig.alwaysOnEnabled(mUserTracker.getUserId())) {
+                } else if (mAmbientDisplayConfig.alwaysOnEnabled(mUserTracker.getUserId())
+                        || (state == State.INITIALIZED && isTransientScreenOffAodEnabled())) {
                     nextState = State.DOZE_AOD;
                 } else {
                     nextState = State.DOZE;
@@ -468,6 +471,18 @@ public class DozeMachine {
                 break;
             default:
                 break;
+        }
+    }
+
+    private boolean isTransientScreenOffAodEnabled() {
+        try {
+            return android.provider.Settings.Secure.getIntForUser(
+                    mUserTracker.getUserContext().getContentResolver(),
+                    "aurora_aod_screen_off_animation",
+                    1,
+                    mUserTracker.getUserId()) != 0;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

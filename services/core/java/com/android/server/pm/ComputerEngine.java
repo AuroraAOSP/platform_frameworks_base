@@ -2538,6 +2538,52 @@ public class ComputerEngine implements Computer {
         }
     }
 
+    private static boolean isBootCompleted() {
+        return android.os.SystemProperties.getBoolean("sys.boot_completed", false);
+    }
+
+    /** Returns whether the caller is the default home for the user. */
+    private final boolean isCallerHome(int callingUid, int userId) {
+        final String home = mDefaultAppProvider.getDefaultHome(userId);
+        if (home == null) {
+            return false;
+        }
+        return isCallerSameApp(home, callingUid);
+    }
+
+    /** Returns whether the caller is system, root, shell or an updated system app. */
+    private final boolean isCallerSystem(int callingUid) {
+        if (isSystemOrRootOrShell(callingUid)) {
+            return true;
+        }
+        final SettingBase callingPs = mSettings.getSettingBase(UserHandle.getAppId(callingUid));
+        if (callingPs == null) {
+            return false;
+        }
+        final int callingFlags = callingPs.getFlags();
+        return (callingFlags & ApplicationInfo.FLAG_SYSTEM) == ApplicationInfo.FLAG_SYSTEM
+                || (callingFlags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)
+                        == ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+    }
+
+    /** Aurora: apply the per-target HideAppList filter (Neoteric/AOSPA compatible). */
+    private final boolean shouldFilterApplicationCustom(
+            @Nullable PackageStateInternal ps, int callingUid, int userId) {
+        if (!isBootCompleted() || ps == null) {
+            return false;
+        }
+        final String packageName = ps.getPackageName();
+        if (packageName == null) {
+            return false;
+        }
+        if (isCallerSameApp(packageName, callingUid)
+                || isCallerSystem(callingUid)
+                || isCallerHome(callingUid, userId)) {
+            return false;
+        }
+        return com.android.internal.util.HideAppListUtils.shouldHideAppList(mContext, packageName);
+    }
+
     /**
      * Returns whether or not access to the application should be filtered.
      * <p>
@@ -2565,6 +2611,10 @@ public class ComputerEngine implements Computer {
         final boolean callerIsInstantApp = instantAppPkgName != null;
         final boolean packageArchivedForUser = ps != null && PackageArchiver.isArchived(
                 ps.getUserStateOrDefault(userId));
+        // Aurora: HideAppList filtering (listed targets are invisible to non-exempt callers).
+        if (shouldFilterApplicationCustom(ps, callingUid, userId)) {
+            return true;
+        }
         // Don't treat hiddenUntilInstalled as an uninstalled state, phone app needs to access
         // these hidden application details to customize carrier apps. Also, allowing the system
         // caller accessing to application across users.

@@ -23,12 +23,15 @@ import com.android.systemui.log.table.logcatTableLogBuffer
 import com.android.systemui.statusbar.pipeline.shared.ConnectivityConstants
 import com.android.systemui.statusbar.pipeline.wifi.domain.interactor.wifiInteractor
 import com.android.systemui.statusbar.pipeline.wifi.shared.WifiConstants
+import kotlinx.coroutines.flow.flowOf
 import org.mockito.kotlin.mock
 
 val Kosmos.wifiViewModel by
     Kosmos.Fixture {
         WifiViewModel(
-            mock<ConnectivityConstants>(),
+            mock<ConnectivityConstants>().also {
+                org.mockito.Mockito.`when`(it.networkActivityHidden).thenReturn(flowOf(false))
+            },
             applicationContext,
             logcatTableLogBuffer(this, "WifiViewModelTest"),
             wifiInteractor,

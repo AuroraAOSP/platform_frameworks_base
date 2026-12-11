@@ -41,9 +41,11 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.res.R
 import com.android.systemui.util.kotlin.awaitCancellationThenDispose
 import com.android.systemui.util.view.listenToComputeInternalInsets
+import com.android.systemui.volume.VolumePanelStyle
 import com.android.systemui.volume.dialog.captions.ui.viewmodel.VolumeDialogCaptionsButtonViewModel
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialog
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogVisibilityModel
 import com.android.systemui.volume.dialog.ui.utils.JankListenerFactory
 import com.android.systemui.volume.dialog.ui.utils.suspendAnimate
@@ -75,6 +77,7 @@ constructor(
     @Application context: Context,
     private val viewModel: VolumeDialogViewModel,
     private val captionsButtonViewModel: VolumeDialogCaptionsButtonViewModel,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
     private val jankListenerFactory: JankListenerFactory,
     private val tracer: VolumeTracer,
     @VolumeDialog private val viewBinders: List<@JvmSuppressWildcards ViewBinder>,
@@ -122,7 +125,20 @@ constructor(
             )
             true
         }
-        animateVisibility(root, dialog, viewModel.dialogVisibilityModel)
+        val isCard = expansionInteractor.look?.cardLayout != null
+        animateVisibility(root, dialog, viewModel.dialogVisibilityModel, isCard)
+
+        if (isCard) {
+            val side =
+                if (VolumePanelStyle.isPanelOnLeft(root.context)) Gravity.LEFT else Gravity.RIGHT
+            expansionInteractor.isExpanded
+                .onEach { expanded ->
+                    dialog.window?.setGravity(
+                        if (expanded) Gravity.CENTER else side or Gravity.CENTER_VERTICAL
+                    )
+                }
+                .launchInTraced("VDVB#cardGravity", this)
+        }
 
         viewModel.dialogTitle
             .filter { it.isNotEmpty() }
@@ -148,6 +164,9 @@ constructor(
         launchTraced("VDVB#insets") {
             root
                 .onApplyWindowInsets { view, newInsets ->
+                    if (isCard) {
+                        return@onApplyWindowInsets WindowInsets.CONSUMED
+                    }
                     val insetsValues =
                         newInsets.getInsets(
                             WindowInsets.Type.displayCutout() or
@@ -188,6 +207,7 @@ constructor(
         view: View,
         dialog: Dialog,
         visibilityModel: Flow<VolumeDialogVisibilityModel>,
+        isCard: Boolean = false,
     ) {
         val isLeft =
             dialog.window?.let { window ->
@@ -199,7 +219,7 @@ constructor(
                     (absGravity and Gravity.START) == Gravity.START
             } ?: false
 
-        view.applyAnimationProgress(FRACTION_HIDE, isLeft)
+        view.applyAnimationProgress(FRACTION_HIDE, isLeft, isCard)
         val animationValueHolder = FloatValueHolder(FRACTION_HIDE)
         val animation: SpringAnimation =
             SpringAnimation(animationValueHolder)
@@ -209,7 +229,7 @@ constructor(
                         .setDampingRatio(SPRING_DAMPING_RATIO)
                 )
                 .setMinimumVisibleChange(ANIMATION_MINIMUM_VISIBLE_CHANGE)
-                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value, isLeft) }
+                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value, isLeft, isCard) }
         var junkListener: DynamicAnimation.OnAnimationUpdateListener? = null
 
         visibilityModel
@@ -245,7 +265,16 @@ constructor(
      * @param fraction in range [0, 1]. 0 corresponds to the dialog being hidden and 1 - visible.
      * @param isLeft whether the dialog is positioned on the left side of the screen.
      */
-    private fun View.applyAnimationProgress(fraction: Float, isLeft: Boolean) {
+    private fun View.applyAnimationProgress(
+        fraction: Float,
+        isLeft: Boolean,
+        isCard: Boolean = false,
+    ) {
+        if (isCard) {
+            alpha = fraction.coerceIn(0f, 1f)
+            translationX = 0f
+            return
+        }
         alpha = ceil(fraction)
 
         val startTranslationX = if (isLeft) {

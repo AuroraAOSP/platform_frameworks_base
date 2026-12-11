@@ -19,6 +19,7 @@ package com.android.systemui.volume.dialog.settings.domain
 import android.app.ActivityManager
 import android.provider.Settings
 import com.android.app.tracing.coroutines.flow.flowName
+import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.shared.settings.data.repository.SystemSettingsRepository
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
@@ -26,6 +27,7 @@ import com.android.systemui.volume.Events
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialog
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
 import com.android.systemui.volume.dialog.domain.interactor.ExpandedAudioTileDetailsFeatureInteractor
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogVisibilityInteractor
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogVisibilityModel
 import com.android.systemui.volume.panel.domain.interactor.VolumePanelGlobalStateInteractor
@@ -49,6 +51,8 @@ constructor(
     private val visibilityInteractor: VolumeDialogVisibilityInteractor,
     private val shadeInteractor: ShadeInteractor,
     private val expandedAudioTileDetailsFeatureInteractor: ExpandedAudioTileDetailsFeatureInteractor,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
+    private val activityStarter: ActivityStarter,
     systemSettingsRepository: SystemSettingsRepository,
     private val volumeNavigator: VolumeNavigator,
 ) {
@@ -77,7 +81,10 @@ constructor(
     }
 
     fun onButtonClicked() {
-        if (isExpandedAudioTileDetailsEnabled()) {
+        val customIntent = expansionInteractor.look?.settingsIntent()
+        if (customIntent != null) {
+            activityStarter.startActivity(customIntent, true)
+        } else if (isExpandedAudioTileDetailsEnabled()) {
             shadeInteractor.expandQuickSettingsShade(QS_SHADE_EXPAND_REASON)
         } else {
             volumePanelGlobalStateInteractor.setVisible(true)

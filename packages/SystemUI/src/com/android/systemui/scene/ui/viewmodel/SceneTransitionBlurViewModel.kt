@@ -151,15 +151,7 @@ constructor(
                         } else {
                             blurConfig.minBlurRadiusPx
                         }
-                    Scenes.Lockscreen ->
-                        if (
-                            ambientModeSupported &&
-                                keyguardTransitionInteractor.currentKeyguardState.value == AOD
-                        ) {
-                            blurConfig.maxBlurRadiusPx / 2
-                        } else {
-                            blurConfig.minBlurRadiusPx
-                        }
+                    Scenes.Lockscreen -> blurConfig.minBlurRadiusPx
                     Scenes.QuickSettings -> blurConfig.maxBlurRadiusPx
                     Scenes.Shade -> blurConfig.maxBlurRadiusPx
                     Scenes.Dream -> blurConfig.minBlurRadiusPx

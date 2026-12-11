@@ -26,6 +26,7 @@ import com.android.systemui.scene.domain.interactor.sceneBackInteractor
 import com.android.systemui.scene.domain.interactor.sceneInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.notificationLaunchAnimationInteractor
 import com.android.systemui.statusbar.policy.domain.interactor.deviceProvisioningInteractor
+import com.android.systemui.wallpapers.domain.interactor.fakeWallpaperRepository
 
 val Kosmos.windowManagerLockscreenVisibilityInteractor by
     Kosmos.Fixture {
@@ -46,5 +47,6 @@ val Kosmos.windowManagerLockscreenVisibilityInteractor by
             sceneBackInteractor = { sceneBackInteractor },
             scope = testScope.backgroundScope,
             onBootTransitionInteractor = onBootTransitionInteractor,
+            wallpaperRepository = fakeWallpaperRepository,
         )
     }

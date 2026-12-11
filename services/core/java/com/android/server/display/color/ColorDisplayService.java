@@ -179,6 +179,7 @@ public final class ColorDisplayService extends SystemService {
     private final TintController mGlobalSaturationTintController =
             new GlobalSaturationTintController();
     private final ReduceBrightColorsTintController mReduceBrightColorsTintController;
+    private final AuroraDisplayOpticsController mAuroraDisplayOpticsController;
 
     @VisibleForTesting
     final Handler mHandler;
@@ -220,6 +221,7 @@ public final class ColorDisplayService extends SystemService {
         super(context);
         mReduceBrightColorsTintController = rbcController;
         mHandler = new TintHandler(DisplayThread.get().getLooper());
+        mAuroraDisplayOpticsController = new AuroraDisplayOpticsController(context, mHandler);
         mVisibleBackgroundUsersEnabled = isVisibleBackgroundUsersEnabled();
         mUserManager = UserManagerService.getInstance();
     }
@@ -229,10 +231,12 @@ public final class ColorDisplayService extends SystemService {
         publishBinderService(Context.COLOR_DISPLAY_SERVICE, new BinderService());
         publishLocalService(ColorDisplayServiceInternal.class, new ColorDisplayServiceInternal());
         publishLocalService(DisplayTransformManager.class, new DisplayTransformManager());
+        publishLocalService(AuroraDisplayOpticsInternal.class, mAuroraDisplayOpticsController);
     }
 
     @Override
     public void onBootPhase(int phase) {
+        mAuroraDisplayOpticsController.onBootPhase(phase);
         if (phase >= PHASE_BOOT_COMPLETED) {
             mBootCompleted = true;
 
@@ -283,6 +287,7 @@ public final class ColorDisplayService extends SystemService {
         }
 
         mCurrentUser = userHandle;
+        mAuroraDisplayOpticsController.onUserChanged(mCurrentUser);
 
         if (mCurrentUser != UserHandle.USER_NULL) {
             // Reset mColorInversionObserverRegistered and mColorDaltonizerObserverRegistered to
@@ -634,6 +639,7 @@ public final class ColorDisplayService extends SystemService {
         if (mReduceBrightColorsTintController.isAvailable(getContext())) {
             mReduceBrightColorsTintController.setActivated(null);
         }
+        mAuroraDisplayOpticsController.tearDown();
     }
 
     // should be called in handler thread (same thread that started animation)
@@ -1328,6 +1334,7 @@ public final class ColorDisplayService extends SystemService {
 
         pw.println("Color mode: " + getColorModeInternal());
         pw.println("mEvenDimmerSpline: " + mEvenDimmerSpline);
+        mAuroraDisplayOpticsController.dump(pw);
     }
 
     private abstract class NightDisplayAutoMode {

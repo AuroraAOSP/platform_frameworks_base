@@ -92,10 +92,15 @@ constructor(
         if (!connectivityConstants.shouldShowActivityConfig) {
                 flowOf(null)
             } else {
-                combine(interactor.activity, interactor.ssid) { activity, ssid ->
-                    when (ssid) {
-                        null -> null
-                        else -> activity
+                combine(
+                    interactor.activity,
+                    interactor.ssid,
+                    connectivityConstants.networkActivityHidden,
+                ) { activity, ssid, hidden ->
+                    if (hidden || ssid == null) {
+                        null
+                    } else {
+                        activity
                     }
                 }
             }
@@ -113,7 +118,9 @@ constructor(
 
     override val isActivityContainerVisible: Flow<Boolean> =
         if (SystemStatusIconsInCompose.isEnabled) {
-                flowOf(connectivityConstants.shouldShowActivityConfig)
+                connectivityConstants.networkActivityHidden.map {
+                    connectivityConstants.shouldShowActivityConfig && !it
+                }
             } else {
                 activity.map { it != null && (it.hasActivityIn || it.hasActivityOut) }
             }

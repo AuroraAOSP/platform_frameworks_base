@@ -22,10 +22,15 @@ import static com.android.systemui.keyguard.WakefulnessLifecycle.WAKEFULNESS_GOI
 
 import static java.lang.Integer.max;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
+import android.content.res.TypedArray;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -33,11 +38,13 @@ import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.IndentingPrintWriter;
 import android.view.Display;
+import android.view.animation.PathInterpolator;
 
 import com.android.app.tracing.TraceUtils;
 import com.android.internal.R;
@@ -107,6 +114,8 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
     private final int[] mSensorToWallpaperScrimOpacity;
     private final int[] mSensorToScrimOpacity;
     private final float mScreenBrightnessDim;
+    private final float[] mAutoBrightnessLux;
+    private final float[] mAutoBrightnessNits;
 
     @DevicePostureController.DevicePostureInt
     private int mDevicePosture;
@@ -116,6 +125,69 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
     private boolean mScreenOff = false;
     private int mLastSensorValue = -1;
     private DozeMachine.State mState = DozeMachine.State.UNINITIALIZED;
+
+    private static final long LIFT_RAMP_MS = 450L;
+    private static final long RESTING_DIM_MS = 600L;
+    private static final long PULSE_OFF_FADE_MS = 400L;
+    private static final long LUX_RAMP_MS = 500L;
+    private static final long LUX_DEBOUNCE_MS = 1500L;
+    private static final PathInterpolator BRIGHTNESS_EASE =
+            new PathInterpolator(0.4f, 0f, 0.2f, 1f);
+
+    private ValueAnimator mBrightnessAnimator;
+    private float mCurrentAppliedBrightness = -1f;
+    private float mTargetAnimatedBrightness = -1f;
+    private boolean mAuroraActiveStage = false;
+    private float mAmbientLux = Float.NaN;
+    private long mLastLuxApplyMs = 0L;
+    private Sensor mAmbientLightSensor;
+    private boolean mAmbientLightRegistered = false;
+    private final Runnable mActiveTimeoutRunnable = this::onActiveStageTimeout;
+    private final Runnable mLiftListener = this::onLiftToShowAod;
+    private final SensorEventListener mAmbientLightListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (!mAmbientLightRegistered || event == null || event.values == null
+                    || event.values.length == 0) {
+                return;
+            }
+            final float lux = event.values[0];
+            if (!Float.isFinite(lux) || lux < 0f) {
+                return;
+            }
+            final boolean firstSample = !Float.isFinite(mAmbientLux);
+            final long now = SystemClock.uptimeMillis();
+            if (!firstSample && (now - mLastLuxApplyMs) < LUX_DEBOUNCE_MS) {
+                return;
+            }
+            mAmbientLux = lux;
+            mLastLuxApplyMs = now;
+            if (!isAuroraAutoAodEnabled()) {
+                return;
+            }
+            if (mState != DozeMachine.State.DOZE_AOD && mState != DozeMachine.State.DOZE_PULSING
+                    && mState != DozeMachine.State.DOZE_REQUEST_PULSE
+                    && mState != DozeMachine.State.INITIALIZED) {
+                return;
+            }
+            final float desired = mAuroraActiveStage
+                    ? computeAuroraActiveBrightness()
+                    : computeAuroraRestingBrightness();
+            final float reference = mTargetAnimatedBrightness >= 0f
+                    ? mTargetAnimatedBrightness
+                    : mCurrentAppliedBrightness;
+            if (reference < 0f || Math.abs(desired - reference) >= 0.015f) {
+                final long duration = firstSample
+                        ? AuroraAodBrightnessMath.rampDurationMs(reference, desired)
+                        : LUX_RAMP_MS;
+                animateBrightnessTo(desired, duration, null);
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
 
     /**
      * Debug value used for emulating various display brightness buckets:
@@ -177,6 +249,11 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
         mSensorToBrightness = sensorToBrightness;
         mSensorToScrimOpacity = alwaysOnDisplayPolicy.dimmingScrimArray;
         mSensorToWallpaperScrimOpacity = alwaysOnDisplayPolicy.wallpaperDimmingScrimArray;
+        mAmbientLightSensor = mSensorManager != null
+                ? mSensorManager.getDefaultSensor(Sensor.TYPE_LIGHT) : null;
+        float[][] curve = loadAutoBrightnessCurve(context);
+        mAutoBrightnessLux = curve != null ? curve[0] : null;
+        mAutoBrightnessNits = curve != null ? curve[1] : null;
 
         mDevicePostureController.addCallback(mDevicePostureCallback);
     }
@@ -187,21 +264,37 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
         switch (newState) {
             case INITIALIZED:
                 startListeningForWallpaperSupportsAmbientMode();
-                resetBrightnessToDefault();
+                AuroraAodBrightnessMath.registerLiftListener(mLiftListener);
+                startScreenOffBrightnessTransition();
                 break;
             case DOZE_AOD:
             case DOZE_REQUEST_PULSE:
             case DOZE_AOD_DOCKED:
             case DOZE_AOD_MINMODE:
                 setLightSensorEnabled(true);
+                setAmbientLightSensorEnabled(isAuroraAutoAodEnabled());
+                if (oldState == DozeMachine.State.DOZE
+                        || oldState == DozeMachine.State.DOZE_AOD_PAUSED) {
+                    enterActiveStage(AuroraAodBrightnessMath.MIN_AOD_BRIGHTNESS, LIFT_RAMP_MS);
+                }
+                break;
+            case DOZE_PULSING:
+                setAmbientLightSensorEnabled(isAuroraAutoAodEnabled());
+                if (!mAuroraActiveStage) {
+                    enterActiveStage(mCurrentAppliedBrightness >= 0f
+                            ? mCurrentAppliedBrightness
+                            : AuroraAodBrightnessMath.MIN_AOD_BRIGHTNESS, LIFT_RAMP_MS);
+                }
                 break;
             case DOZE:
             case DOZE_SUSPEND_TRIGGERS:
                 setLightSensorEnabled(false);
+                stopAuroraTransitions();
                 resetBrightnessToDefault();
                 break;
             case DOZE_AOD_PAUSED:
                 setLightSensorEnabled(false);
+                stopAuroraTransitions();
                 break;
             case FINISH:
                 onDestroy();
@@ -214,6 +307,8 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
     }
 
     private void onDestroy() {
+        stopAuroraTransitions();
+        AuroraAodBrightnessMath.unregisterLiftListener(mLiftListener);
         stopListeningForWallpaperSupportsAmbientMode();
         setLightSensorEnabled(false);
         mDevicePostureController.removeCallback(mDevicePostureCallback);
@@ -235,6 +330,12 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
     }
 
     public void updateBrightnessAndReady(boolean force) {
+        if (isAuroraAutoAodEnabled() || mAuroraActiveStage
+                || (mBrightnessAnimator != null && mBrightnessAnimator.isRunning())) {
+            mDozeHost.setAodDimmingScrim(0f);
+            mDozeHost.setAodWallpaperDimmingScrim(0f);
+            return;
+        }
         if (force || mRegistered || mDebugBrightnessBucket != -1) {
             int sensorValue = mDebugBrightnessBucket == -1
                     ? mLastSensorValue : mDebugBrightnessBucket;
@@ -323,10 +424,242 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
     }
 
     private void resetBrightnessToDefault() {
-        mDozeService.setDozeScreenBrightness(clampToDimBrightnessForScreenOff(
+        applyBrightness(clampToDimBrightnessForScreenOff(
                 clampToUserSettingOrAutoBrightness(mDefaultDozeBrightness)));
         mDozeHost.setAodDimmingScrim(0f);
         mDozeHost.setAodWallpaperDimmingScrim(0f);
+    }
+
+    private boolean isAuroraAutoAodEnabled() {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                AuroraAodBrightnessMath.KEY_AUTO_BRIGHTNESS, 1, UserHandle.USER_CURRENT) == 1;
+    }
+
+    private int getAuroraDimPercent() {
+        return AuroraAodBrightnessMath.clampDimPercent(Settings.Secure.getIntForUser(
+                mContext.getContentResolver(), AuroraAodBrightnessMath.KEY_DIM_PERCENT,
+                AuroraAodBrightnessMath.DEFAULT_DIM_PERCENT, UserHandle.USER_CURRENT));
+    }
+
+    private long getAuroraActiveTimeoutMs() {
+        return AuroraAodBrightnessMath.clampTimeoutSec(Settings.Secure.getIntForUser(
+                mContext.getContentResolver(), AuroraAodBrightnessMath.KEY_ACTIVE_TIMEOUT_SEC,
+                AuroraAodBrightnessMath.DEFAULT_TIMEOUT_SEC, UserHandle.USER_CURRENT)) * 1000L;
+    }
+
+    private boolean isAlwaysOnEnabled() {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                Settings.Secure.DOZE_ALWAYS_ON, 0, UserHandle.USER_CURRENT) == 1;
+    }
+
+    private void applyBrightness(float brightness) {
+        final float safe = AuroraAodBrightnessMath.sanitizeBrightness(
+                brightness, mDefaultDozeBrightness);
+        mCurrentAppliedBrightness = safe;
+        mDozeService.setDozeScreenBrightness(safe);
+    }
+
+    private static float[][] loadAutoBrightnessCurve(Context context) {
+        if (context == null) {
+            return null;
+        }
+        TypedArray nitsArray = null;
+        try {
+            final Resources res = context.getResources();
+            final int[] levels = res.getIntArray(R.array.config_autoBrightnessLevels);
+            nitsArray = res.obtainTypedArray(R.array.config_autoBrightnessDisplayValuesNits);
+            if (levels == null || nitsArray == null
+                    || nitsArray.length() != levels.length + 1
+                    || nitsArray.length() < 2) {
+                return null;
+            }
+            final float[] lux = new float[nitsArray.length()];
+            final float[] nits = new float[nitsArray.length()];
+            lux[0] = 0f;
+            for (int i = 0; i < levels.length; i++) {
+                lux[i + 1] = levels[i];
+            }
+            for (int i = 0; i < nitsArray.length(); i++) {
+                nits[i] = nitsArray.getFloat(i, Float.NaN);
+            }
+            return new float[][] {lux, nits};
+        } catch (RuntimeException ignored) {
+            return null;
+        } finally {
+            if (nitsArray != null) {
+                nitsArray.recycle();
+            }
+        }
+    }
+
+    private float computeAuroraActiveBrightness() {
+        if (!isAuroraAutoAodEnabled()) {
+            return AuroraAodBrightnessMath.sanitizeBrightness(
+                    clampToUserSettingOrAutoBrightness(mDefaultDozeBrightness), 0.2f);
+        }
+        final float fallbackDesktop = AuroraAodBrightnessMath.sanitizeBrightness(
+                getScreenBrightness(), 0.35f);
+        final float normal = AuroraAodBrightnessMath.computeNormalDesktopBrightness(
+                mAmbientLux, mAutoBrightnessLux, mAutoBrightnessNits, fallbackDesktop);
+        return AuroraAodBrightnessMath.computeActiveAodBrightness(normal, getAuroraDimPercent());
+    }
+
+    private float computeAuroraRestingBrightness() {
+        return AuroraAodBrightnessMath.computeRestingAodBrightness(
+                computeAuroraActiveBrightness(), mDefaultDozeBrightness);
+    }
+
+    private void startScreenOffBrightnessTransition() {
+        final float start = AuroraAodBrightnessMath.sanitizeBrightness(
+                getScreenBrightness(), mDefaultDozeBrightness);
+        final float target = computeAuroraActiveBrightness();
+        // Dim at a constant rate so the whole desktop -> AOD drop reads as one ramp that spans the
+        // doze entrance animation, instead of a fixed short fade that looks like an instant step.
+        final long durationMs = AuroraAodBrightnessMath.rampDurationMs(start, target);
+        applyBrightness(start);
+        mDozeHost.setAodDimmingScrim(0f);
+        mDozeHost.setAodWallpaperDimmingScrim(0f);
+        mAmbientLux = Float.NaN;
+        mLastLuxApplyMs = 0L;
+        setAmbientLightSensorEnabled(isAuroraAutoAodEnabled());
+        enterActiveStage(start, durationMs);
+    }
+
+    private void enterActiveStage(float fromBrightness, long durationMs) {
+        mAuroraActiveStage = true;
+        final float start = AuroraAodBrightnessMath.sanitizeBrightness(
+                fromBrightness, mDefaultDozeBrightness);
+        mCurrentAppliedBrightness = start;
+        final float target = computeAuroraActiveBrightness();
+        animateBrightnessTo(target, durationMs, null);
+        scheduleActiveTimeout();
+    }
+
+    private void scheduleActiveTimeout() {
+        mHandler.removeCallbacks(mActiveTimeoutRunnable);
+        mHandler.postDelayed(mActiveTimeoutRunnable, getAuroraActiveTimeoutMs());
+    }
+
+    private DozeMachine mMachine;
+
+    @Override
+    public void setDozeMachine(DozeMachine dozeMachine) {
+        mMachine = dozeMachine;
+    }
+
+    private void onActiveStageTimeout() {
+        mAuroraActiveStage = false;
+        if (mState == DozeMachine.State.DOZE || mState == DozeMachine.State.DOZE_AOD_PAUSED
+                || mState == DozeMachine.State.DOZE_SUSPEND_TRIGGERS
+                || mState == DozeMachine.State.FINISH) {
+            return;
+        }
+        if (isAlwaysOnEnabled()) {
+            animateBrightnessTo(computeAuroraRestingBrightness(), RESTING_DIM_MS, null);
+        } else {
+            animateBrightnessTo(AuroraAodBrightnessMath.MIN_AOD_BRIGHTNESS, PULSE_OFF_FADE_MS,
+                    () -> {
+                        if (mState == DozeMachine.State.DOZE_AOD && mMachine != null) {
+                            mMachine.requestState(DozeMachine.State.DOZE);
+                        } else if (mState == DozeMachine.State.DOZE_PULSING
+                                || mState == DozeMachine.State.DOZE_REQUEST_PULSE) {
+                            mDozeHost.stopPulsing();
+                        }
+                    });
+        }
+    }
+
+    private void onLiftToShowAod() {
+        if (mState != DozeMachine.State.DOZE_AOD && mState != DozeMachine.State.DOZE_PULSING
+                && mState != DozeMachine.State.DOZE_REQUEST_PULSE) {
+            return;
+        }
+        setAmbientLightSensorEnabled(isAuroraAutoAodEnabled());
+        final float from = mCurrentAppliedBrightness >= 0f
+                ? mCurrentAppliedBrightness
+                : AuroraAodBrightnessMath.MIN_AOD_BRIGHTNESS;
+        enterActiveStage(from, LIFT_RAMP_MS);
+    }
+
+    private void animateBrightnessTo(float target, long durationMs, Runnable onEnd) {
+        if (mBrightnessAnimator != null) {
+            mBrightnessAnimator.cancel();
+            mBrightnessAnimator = null;
+        }
+        final float start = mCurrentAppliedBrightness >= 0f
+                ? mCurrentAppliedBrightness
+                : AuroraAodBrightnessMath.sanitizeBrightness(
+                        getScreenBrightness(), mDefaultDozeBrightness);
+        final float end = AuroraAodBrightnessMath.sanitizeBrightness(
+                target, mDefaultDozeBrightness);
+        mTargetAnimatedBrightness = end;
+        if (durationMs <= 0L || Math.abs(end - start) < 0.002f) {
+            applyBrightness(end);
+            if (onEnd != null) {
+                onEnd.run();
+            }
+            return;
+        }
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(durationMs);
+        animator.setInterpolator(BRIGHTNESS_EASE);
+        animator.addUpdateListener(anim -> {
+            final float frac = anim.getAnimatedFraction();
+            final float next = AuroraAodBrightnessMath.lerpBrightness(start, end, frac);
+            if (frac >= 1f || Math.abs(next - mCurrentAppliedBrightness) >= 0.005f) {
+                applyBrightness(next);
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean mCancelled = false;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                mCancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mBrightnessAnimator == animator) {
+                    mBrightnessAnimator = null;
+                }
+                if (!mCancelled) {
+                    applyBrightness(end);
+                    if (onEnd != null) {
+                        onEnd.run();
+                    }
+                }
+            }
+        });
+        mBrightnessAnimator = animator;
+        animator.start();
+    }
+
+    private void stopAuroraTransitions() {
+        mAuroraActiveStage = false;
+        mHandler.removeCallbacks(mActiveTimeoutRunnable);
+        if (mBrightnessAnimator != null) {
+            mBrightnessAnimator.cancel();
+            mBrightnessAnimator = null;
+        }
+        setAmbientLightSensorEnabled(false);
+    }
+
+    private void setAmbientLightSensorEnabled(boolean enabled) {
+        if (mSensorManager == null) {
+            return;
+        }
+        final Sensor lightSensor = mAmbientLightSensor != null
+                ? mAmbientLightSensor
+                : (isLightSensorPresent() ? getLightSensor() : null);
+        if (enabled && !mAmbientLightRegistered && lightSensor != null) {
+            mAmbientLightRegistered = mSensorManager.registerListener(
+                    mAmbientLightListener, lightSensor,
+                    SensorManager.SENSOR_DELAY_NORMAL, mHandler);
+        } else if (!enabled && mAmbientLightRegistered) {
+            mSensorManager.unregisterListener(mAmbientLightListener);
+            mAmbientLightRegistered = false;
+        }
     }
 
     private float clampToUserSetting(float brightness) {

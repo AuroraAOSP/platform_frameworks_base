@@ -31,14 +31,15 @@ import com.android.systemui.power.shared.model.ScreenPowerState
 import com.android.systemui.power.shared.model.WakeSleepReason
 import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.statusbar.LightRevealEffect
-import com.android.systemui.util.kotlin.BooleanFlowOperators.anyOf
 import com.android.systemui.util.kotlin.sample
+import com.android.systemui.wallpapers.data.repository.WallpaperRepository
 import dagger.Lazy
 import java.util.Optional
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -56,6 +57,7 @@ constructor(
     private val powerInteractor: Lazy<PowerInteractor>,
     @Background backgroundDispatcher: CoroutineDispatcher,
     private val minModeManagerOptional: Optional<MinModeManager>,
+    wallpaperRepository: WallpaperRepository,
 ) {
     private val minModeManager = minModeManagerOptional.orElse(null)
 
@@ -112,28 +114,24 @@ constructor(
                 if (!wallpaperSupportsAmbientMode) {
                     flowOf(1f)
                 } else {
-                    anyOf(
-                            transitionInteractor.isInTransition(
-                                edge = Edge.create(Scenes.Gone, KeyguardState.AOD),
-                                edgeWithoutSceneContainer =
-                                    Edge.create(KeyguardState.GONE, KeyguardState.AOD),
-                            ),
-                            transitionInteractor.isInTransition(
-                                Edge.create(KeyguardState.OCCLUDED, KeyguardState.AOD)
-                            ),
-                        )
-                        .flatMapLatest { isInTransition ->
-                            // During transitions like GONE->AOD, surfaces like the launcher may be
-                            // visible until WM is told to hide them, which occurs at the end of the
-                            // animation. Use an opaque scrim until this transition is complete.
-                            if (isInTransition) {
-                                flowOf(1f)
-                            } else {
-                                repository.useDarkWallpaperScrim.map { useDarkScrim ->
-                                    if (useDarkScrim) 0.64f else 0.4f
-                                }
-                            }
-                        }
+                    combine(
+                        transitionInteractor.isInTransition(
+                            edge = Edge.create(Scenes.Gone, KeyguardState.AOD),
+                            edgeWithoutSceneContainer =
+                                Edge.create(KeyguardState.GONE, KeyguardState.AOD),
+                        ),
+                        transitionInteractor.isInTransition(
+                            Edge.create(KeyguardState.OCCLUDED, KeyguardState.AOD)
+                        ),
+                        wallpaperRepository.aliveHandlesAodTransition,
+                    ) { fromGone, fromOccluded, aliveHandlesAod ->
+                        // Alive draws its own home-to-AOD morph. Keep the power reveal scrim
+                        // transparent for that handoff so it cannot cover the wallpaper.
+                        val keepGoneCovered = fromGone &&
+                            (!aliveHandlesAod || isLastSleepDueToFold ||
+                                minModeManager?.isMinModeEnabled() == true)
+                        if (fromOccluded || keepGoneCovered) 1f else 0f
+                    }
                 }
             }
             .flowOn(backgroundDispatcher)

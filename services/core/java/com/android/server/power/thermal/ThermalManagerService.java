@@ -88,6 +88,7 @@ import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -183,6 +184,9 @@ public class ThermalManagerService extends SystemService {
     @VisibleForTesting
     final AtomicBoolean mIsHalSkinForecastSupported = new AtomicBoolean(false);
 
+    @Nullable
+    private ThermalRunawayGuard mThermalRunawayGuard;
+
     private final ThermalHalWrapper.WrapperThermalChangedCallback mWrapperCallback =
             new ThermalHalWrapper.WrapperThermalChangedCallback() {
                 @Override
@@ -258,7 +262,17 @@ public class ThermalManagerService extends SystemService {
         }
         if (phase == SystemService.PHASE_BOOT_COMPLETED) {
             registerStatsCallbacks();
+            mThermalRunawayGuard = new ThermalRunawayGuard(
+                    mContext, this, FgThread.getHandler());
+            mThermalRunawayGuard.start();
         }
+    }
+
+    List<Temperature> getCurrentTemperaturesInternal() {
+        if (!mHalReady.get() || mHalWrapper == null) {
+            return Collections.emptyList();
+        }
+        return mHalWrapper.getCurrentTemperatures(false, 0);
     }
 
     private void onActivityManagerReady() {
@@ -1020,6 +1034,9 @@ public class ThermalManagerService extends SystemService {
                     pw.println(Arrays.toString(mTemperatureWatcher.mHeadroomThresholds));
                 }
             }
+            if (mThermalRunawayGuard != null) {
+                mThermalRunawayGuard.dump(pw);
+            }
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -1037,8 +1054,23 @@ public class ThermalManagerService extends SystemService {
                     return runReset();
                 case "headroom":
                     return runHeadroom();
+                case "guard":
+                    return runGuard();
                 default:
                     return handleDefaultCommands(cmd);
+            }
+        }
+
+        private int runGuard() {
+            if (mThermalRunawayGuard == null) {
+                getOutPrintWriter().println("Error: ThermalRunawayGuard not initialized");
+                return -1;
+            }
+            final long token = Binder.clearCallingIdentity();
+            try {
+                return mThermalRunawayGuard.handleShellCommand(this, getOutPrintWriter());
+            } finally {
+                Binder.restoreCallingIdentity(token);
             }
         }
 
@@ -1247,6 +1279,8 @@ public class ThermalManagerService extends SystemService {
             pw.println("  headroom FORECAST_SECONDS");
             pw.println("    gets the thermal headroom forecast in specified seconds, from ["
                     + MIN_FORECAST_SEC + "," + MAX_FORECAST_SEC + "].");
+            pw.println("  guard <status|dry-run <0|1>|simulate [opts]|clear-snooze|reset>");
+            pw.println("    inspect or simulate Aurora Thermal Runaway Guard.");
             pw.println();
         }
     }

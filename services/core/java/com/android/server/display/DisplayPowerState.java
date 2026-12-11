@@ -28,6 +28,8 @@ import android.view.Display;
 
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.os.BackgroundThread;
+import com.android.server.LocalServices;
+import com.android.server.display.color.AuroraDisplayOpticsInternal;
 import com.android.server.display.feature.flags.Flags;
 import com.android.server.display.utils.DebugUtils;
 
@@ -82,6 +84,17 @@ final class DisplayPowerState {
     private Executor mAsyncDestroyExecutor;
 
     private volatile boolean mStopped;
+
+    private AuroraDisplayOpticsInternal mAuroraOptics;
+    private final float[] mAuroraOutBacklight = new float[2];
+    private final Runnable mAuroraRefreshCallback = new Runnable() {
+        @Override
+        public void run() {
+            if (!mStopped) {
+                DisplayPowerState.this.mHandler.post(DisplayPowerState.this::scheduleScreenUpdate);
+            }
+        }
+    };
 
     DisplayPowerState(
             DisplayBlanker blanker, ColorFade colorFade, int displayId, int displayState) {
@@ -334,6 +347,10 @@ final class DisplayPowerState {
      */
     public void stop() {
         mStopped = true;
+        if (mAuroraOptics != null) {
+            mAuroraOptics.unregisterBacklightRefreshCallback(mDisplayId, mAuroraRefreshCallback);
+            mAuroraOptics = null;
+        }
         mPhotonicModulator.interrupt();
         mColorFadePrepared = false;
         mColorFadeReady = true;
@@ -411,6 +428,25 @@ final class DisplayPowerState {
             float sdrBrightnessState = mScreenState != Display.STATE_OFF
                     && mColorFadeLevel > 0f
                             ? mSdrScreenBrightness : PowerManager.BRIGHTNESS_OFF_FLOAT;
+            if (mDisplayId == Display.DEFAULT_DISPLAY) {
+                if (mAuroraOptics == null) {
+                    mAuroraOptics = LocalServices.getService(AuroraDisplayOpticsInternal.class);
+                    if (mAuroraOptics != null) {
+                        mAuroraOptics.registerBacklightRefreshCallback(
+                                mDisplayId, mAuroraRefreshCallback);
+                    }
+                }
+                if (mAuroraOptics != null) {
+                    mAuroraOptics.transformBacklight(
+                            mDisplayId,
+                            mScreenState,
+                            brightnessState,
+                            sdrBrightnessState,
+                            mAuroraOutBacklight);
+                    brightnessState = mAuroraOutBacklight[0];
+                    sdrBrightnessState = mAuroraOutBacklight[1];
+                }
+            }
             if (mPhotonicModulator.setState(mScreenState, brightnessState, sdrBrightnessState)) {
                 if (DEBUG) {
                     Slog.d(TAG, "Screen ready");

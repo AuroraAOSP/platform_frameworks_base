@@ -48,6 +48,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.SharingStarted.Companion.WhileSubscribed
@@ -74,6 +75,10 @@ interface WallpaperRepository {
 
     /** Emits true if the current user's current wallpaper supports ambient mode. */
     val wallpaperSupportsAmbientMode: Flow<Boolean>
+
+    /** Whether Aurora Alive draws the wallpaper's own transition into AOD. */
+    val aliveHandlesAodTransition: Flow<Boolean>
+        get() = flowOf(false)
 
     /** Set rootView to get its windowToken afterwards */
     var rootView: View?
@@ -118,7 +123,7 @@ constructor(
 
     override val wallpaperInfo: StateFlow<WallpaperInfo?> = getWallpaperInfo(FLAG_SYSTEM)
     override val lockscreenWallpaperInfo: StateFlow<WallpaperInfo?> = getWallpaperInfo(FLAG_LOCK)
-    override val wallpaperSupportsAmbientMode: Flow<Boolean> =
+    private val ambientWallpaperState =
         combine(
                 secureSettings
                     .observerFlow(
@@ -129,16 +134,27 @@ constructor(
                 secureSettings
                     .observerFlow(UserHandle.USER_ALL, Settings.Secure.DOZE_ALWAYS_ON)
                     .onStart { emit(Unit) },
+                lockscreenWallpaperInfo,
                 configurationInteractor.onAnyConfigurationChange,
-                ::Triple,
-            )
-            .map {
+            ) { _, _, lockInfo, _ ->
                 val aodEnabled = secureSettings.getInt(Settings.Secure.DOZE_ALWAYS_ON, 0) == 1
+                val transientAod = secureSettings.getInt("aurora_aod_screen_off_animation", 1) != 0
+                val aliveActive = lockInfo?.packageName == "org.aliveclean"
                 val wallpaperEnabled =
-                    secureSettings.getInt(Settings.Secure.DOZE_ALWAYS_ON_WALLPAPER_ENABLED, 0) == 1
-                aodEnabled && wallpaperEnabled && configEnabled()
+                    secureSettings.getInt(
+                        Settings.Secure.DOZE_ALWAYS_ON_WALLPAPER_ENABLED,
+                        if (aliveActive) 1 else 0,
+                    ) == 1
+                val ambientAvailable = (aodEnabled || transientAod) && configEnabled()
+                Pair(
+                    ambientAvailable && (wallpaperEnabled || aliveActive),
+                    ambientAvailable && wallpaperEnabled && aliveActive,
+                )
             }
             .flowOn(bgDispatcher)
+
+    override val wallpaperSupportsAmbientMode = ambientWallpaperState.map { it.first }
+    override val aliveHandlesAodTransition = ambientWallpaperState.map { it.second }
 
     override var rootView: View? = null
 

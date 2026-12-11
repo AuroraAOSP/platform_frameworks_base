@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="custom_clock_frame_margin_top">0dp</dimen>
+    <fraction name="keyguard_clock_tall_stack_height">32%</fraction>
+    <item type="id" name="original_text_color" />
+    <item type="id" name="original_typeface" />
+    <item type="id" name="original_alpha" />
+</resources>

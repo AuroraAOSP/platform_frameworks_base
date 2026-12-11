@@ -194,7 +194,13 @@ public class DozeScreenState implements DozeMachine.Part {
                         mPendingScreenState = screenState;
                     }
 
-                    mHandler.postDelayed(mApplyPendingScreenState, ENTER_DOZE_DELAY);
+                    // When persistent Always-On is OFF (transient screen-off AOD), skip dropping
+                    // into low-refresh STATE_DOZE_SUSPEND; keep Display.STATE_ON through the
+                    // active AOD window until DozeScreenBrightness transitions directly to
+                    // State.DOZE (Display.STATE_OFF).
+                    if (mParameters.isPersistentAlwaysOn()) {
+                        mHandler.postDelayed(mApplyPendingScreenState, ENTER_DOZE_DELAY);
+                    }
                 } else if (shouldDelayTransitionForUDFPS) {
                     mDozeLog.traceDisplayStateDelayedByUdfps(mPendingScreenState);
                     mHandler.postDelayed(mApplyPendingScreenState, UDFPS_DISPLAY_STATE_DELAY);

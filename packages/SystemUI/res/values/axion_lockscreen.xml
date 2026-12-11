@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="kg_widget_cell_gap">4dp</dimen>
+    <dimen name="kg_widget_side_padding">14dp</dimen>
+    <dimen name="kg_widget_top_padding">16dp</dimen>
+    <dimen name="kg_widget_corner_radius">16dp</dimen>
+    <item type="id" name="keyguard_widgets_area" />
+</resources>

@@ -109,6 +109,7 @@ import android.view.WindowManager.LayoutParams;
 import android.widget.Editor;
 
 import com.android.internal.annotations.GuardedBy;
+import com.android.internal.util.HideDeveloperStatusUtils;
 import com.android.internal.util.Preconditions;
 
 import java.io.IOException;
@@ -4782,6 +4783,9 @@ public final class Settings {
          * or not a valid integer.
          */
         public static int getInt(ContentResolver cr, String name, int def) {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             return getIntForUser(cr, name, def, cr.getUserId());
         }
 
@@ -4813,6 +4817,9 @@ public final class Settings {
          */
         public static int getInt(ContentResolver cr, String name)
                 throws SettingNotFoundException {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             return getIntForUser(cr, name, cr.getUserId());
         }
 
@@ -8084,6 +8091,9 @@ public final class Settings {
          * or not a valid integer.
          */
         public static int getInt(ContentResolver cr, String name, int def) {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             return getIntForUser(cr, name, def, cr.getUserId());
         }
 
@@ -8115,6 +8125,9 @@ public final class Settings {
          */
         public static int getInt(ContentResolver cr, String name)
                 throws SettingNotFoundException {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             return getIntForUser(cr, name, cr.getUserId());
         }
 
@@ -14156,6 +14169,22 @@ public final class Settings {
         public static final String KEYBOX_EXCLUDED_PACKAGES = "keybox_excluded_packages";
 
         /**
+         * Comma-separated package names for which ADB / developer-settings
+         * status should appear disabled. Aligned with Neoteric / AOSPA.
+         * @hide
+         */
+        @Readable
+        public static final String HIDE_DEVELOPER_STATUS = "hide_developer_status";
+
+        /**
+         * Comma-separated package names that should be filtered out of package queries
+         * for non-exempt callers. Aligned with Neoteric / AOSPA HideAppList.
+         * @hide
+         */
+        @Readable
+        public static final String HIDE_APPLIST = "hide_applist";
+
+        /**
          * Network traffic indicator mode
          * 0 = Don't show network traffic indicator
          * 1 = Display up-stream traffic only
@@ -14213,6 +14242,38 @@ public final class Settings {
          */
         public static final String ASSIST_HANDLES_LEARNING_EVENT_COUNT =
                 "reminder_exp_learning_event_count";
+
+        /**
+         * Whether Aurora Thermal Runaway Guard is enabled (1 = enabled, 0 = disabled).
+         * @hide
+         */
+        @Readable
+        public static final String AURORA_THERMAL_GUARD_ENABLED =
+                "aurora_thermal_guard_enabled";
+
+        /**
+         * Snooze cooldown duration in minutes after ignoring a thermal guard alert.
+         * @hide
+         */
+        @Readable
+        public static final String AURORA_THERMAL_GUARD_SNOOZE_MINUTES =
+                "aurora_thermal_guard_snooze_minutes";
+
+        /**
+         * Whether Aurora Thermal Runaway Guard uses charging-specific detection (1 = enabled).
+         * @hide
+         */
+        @Readable
+        public static final String AURORA_THERMAL_GUARD_CHARGING_ENABLED =
+                "aurora_thermal_guard_charging_enabled";
+
+        /**
+         * Epoch milliseconds until which Aurora Thermal Runaway Guard is snoozed (0 = not snoozed).
+         * @hide
+         */
+        @Readable
+        public static final String AURORA_THERMAL_GUARD_SNOOZE_UNTIL =
+                "aurora_thermal_guard_snooze_until";
 
         /**
          * Whether to show clipboard access notifications.
@@ -20654,12 +20715,15 @@ public final class Settings {
          * or not a valid integer.
          */
         public static int getInt(ContentResolver cr, String name, int def) {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             String v = getString(cr, name);
             return parseIntSettingWithDefault(v, def);
         }
 
         /**
-         * Convenience function for retrieving a single secure settings value
+         * Convenience function for retrieving a single global settings value
          * as an integer.  Note that internally setting values are always
          * stored as strings; this function converts the string to an integer
          * for you.
@@ -20678,6 +20742,9 @@ public final class Settings {
          */
         public static int getInt(ContentResolver cr, String name)
                 throws SettingNotFoundException {
+            if (HideDeveloperStatusUtils.shouldHideDevStatus(cr, cr.getPackageName(), name)) {
+                return 0 /* Disabled */;
+            }
             String v = getString(cr, name);
             return parseIntSetting(v, name);
         }

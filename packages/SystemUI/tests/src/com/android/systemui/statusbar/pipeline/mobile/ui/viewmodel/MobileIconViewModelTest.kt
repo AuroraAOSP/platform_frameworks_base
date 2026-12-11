@@ -106,6 +106,7 @@ class MobileIconViewModelTest : SysuiTestCase() {
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        whenever(constants.networkActivityHidden).thenReturn(kotlinx.coroutines.flow.flowOf(false))
         whenever(constants.hasDataCapabilities).thenReturn(true)
 
         connectionsRepository =
@@ -712,6 +713,29 @@ class MobileIconViewModelTest : SysuiTestCase() {
 
             job.cancel()
         }
+
+    @Test
+    fun dataActivity_hiddenAndRestoredWithoutRestart() = testScope.runTest {
+        val hidden = kotlinx.coroutines.flow.MutableStateFlow(false)
+        whenever(constants.networkActivityHidden).thenReturn(hidden)
+        whenever(constants.shouldShowActivityConfig).thenReturn(true)
+        createAndSetViewModel()
+        val incoming by collectLastValue(underTest.activityInVisible)
+        val outgoing by collectLastValue(underTest.activityOutVisible)
+        val container by collectLastValue(underTest.activityContainerVisible)
+        repository.dataActivityDirection.value =
+            DataActivityModel(hasActivityIn = true, hasActivityOut = true)
+        assertThat(incoming).isTrue()
+        assertThat(outgoing).isTrue()
+        hidden.value = true
+        assertThat(incoming).isFalse()
+        assertThat(outgoing).isFalse()
+        assertThat(container).isFalse()
+        hidden.value = false
+        assertThat(incoming).isTrue()
+        assertThat(outgoing).isTrue()
+        assertThat(container).isTrue()
+    }
 
     @Test
     fun dataActivity_nullWhenConfigIsOff() =

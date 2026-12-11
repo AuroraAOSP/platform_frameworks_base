@@ -17,10 +17,32 @@
 package com.android.systemui.shade.ui
 
 import android.content.Context
+import android.graphics.Color
+import android.os.UserHandle
+import android.provider.Settings
 import com.android.internal.graphics.ColorUtils
 import com.android.systemui.res.R
+import kotlin.math.roundToInt
 
 object ShadeColors {
+    private const val KEY_QS_PANEL_SCRIM_ALPHA = "qs_panel_scrim_alpha"
+    private const val DEFAULT_QS_SCRIM_ALPHA_PCT = 25
+
+    private fun qsScrimScale(context: Context): Float =
+        runCatching {
+            Settings.Secure.getIntForUser(
+                context.contentResolver,
+                KEY_QS_PANEL_SCRIM_ALPHA,
+                DEFAULT_QS_SCRIM_ALPHA_PCT,
+                UserHandle.USER_CURRENT,
+            )
+        }.getOrDefault(DEFAULT_QS_SCRIM_ALPHA_PCT).coerceIn(0, 100) / 100f
+
+    private fun scaleAlpha(color: Int, scale: Float): Int {
+        val a = (Color.alpha(color) * scale).roundToInt().coerceIn(0, 255)
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
     /**
      * Calculate notification shade panel color.
      *
@@ -31,7 +53,7 @@ object ShadeColors {
      */
     @JvmStatic
     fun shadePanel(context: Context, blurSupported: Boolean, withScrim: Boolean): Int {
-        return if (blurSupported) {
+        val base = if (blurSupported) {
             if (withScrim) {
                 ColorUtils.compositeColors(
                     shadePanelStandard(context),
@@ -43,23 +65,26 @@ object ShadeColors {
         } else {
             shadePanelFallback(context)
         }
+        return scaleAlpha(base, qsScrimScale(context))
     }
 
     @JvmStatic
     fun notificationScrim(context: Context, blurSupported: Boolean): Int {
-        return if (blurSupported) {
+        val base = if (blurSupported) {
             notificationScrimStandard(context)
         } else {
             notificationScrimFallback(context)
         }
+        return scaleAlpha(base, qsScrimScale(context))
     }
 
     @JvmStatic
     fun shadePanelScrimBehind(context: Context): Int {
-        return context.resources.getColor(
+        val base = context.resources.getColor(
             com.android.internal.R.color.shade_panel_scrim,
             context.theme,
         )
+        return scaleAlpha(base, qsScrimScale(context))
     }
 
     /**

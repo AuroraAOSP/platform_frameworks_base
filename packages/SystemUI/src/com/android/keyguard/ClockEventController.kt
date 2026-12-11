@@ -67,6 +67,7 @@ import com.android.systemui.plugins.keyguard.ui.clocks.ClockFaceController.Compa
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockMessageBuffers
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockTickRate
 import com.android.systemui.plugins.keyguard.ui.clocks.TimeFormatKind
+import com.android.systemui.prism.PrismGlassSupport
 import com.android.systemui.res.R as SysuiR
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.settings.UserTracker
@@ -142,7 +143,11 @@ constructor(
         }
         largeClockOnAttachStateChangeListener?.let {
             clock.largeClock.view.removeOnAttachStateChangeListener(it)
+            PrismGlassSupport.detach(clock.largeClock.view)
         }
+        // The Prism plate follows the real large-clock view, which is the one the Scene renders,
+        // so it stays correct even when the active clock face is swapped by a plugin.
+        PrismGlassSupport.detach(clock.largeClock.view)
     }
 
     private fun connectClock(clock: ClockController?) {
@@ -154,6 +159,7 @@ constructor(
 
         clock.eventListeners.attach(clockListener)
         clock.initialize(isDarkTheme(), dozeAmount.value, 0f)
+        PrismGlassSupport.attachToClock(clock.largeClock.view)
 
         if (!regionSamplingEnabled) {
             updateColors()

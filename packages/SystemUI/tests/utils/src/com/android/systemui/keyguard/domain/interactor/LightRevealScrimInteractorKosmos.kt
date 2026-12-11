@@ -23,6 +23,7 @@ import com.android.systemui.kosmos.applicationCoroutineScope
 import com.android.systemui.minmode.fakeMinModeManager
 import com.android.systemui.kosmos.testDispatcher
 import com.android.systemui.power.domain.interactor.powerInteractor
+import com.android.systemui.wallpapers.domain.interactor.fakeWallpaperRepository
 import java.util.Optional
 
 val Kosmos.lightRevealScrimInteractor by
@@ -35,5 +36,6 @@ val Kosmos.lightRevealScrimInteractor by
             { powerInteractor },
             backgroundDispatcher = testDispatcher,
             Optional.of(fakeMinModeManager),
+            fakeWallpaperRepository,
         )
     }

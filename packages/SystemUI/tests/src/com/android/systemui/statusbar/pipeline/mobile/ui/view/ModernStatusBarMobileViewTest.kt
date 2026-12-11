@@ -78,6 +78,8 @@ class ModernStatusBarMobileViewTest : SysuiTestCase() {
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        org.mockito.Mockito.`when`(constants.networkActivityHidden)
+            .thenReturn(kotlinx.coroutines.flow.flowOf(false))
         // This line was necessary to make the onDarkChanged and setStaticDrawableColor tests pass.
         // But, it maybe *shouldn't* be necessary.
         whenever(constants.hasDataCapabilities).thenReturn(true)

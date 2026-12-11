@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 AuroraAOSP
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="aurora_thermal_guard_notify_title">设备温度正在快速升高</string>
+    <string name="aurora_thermal_guard_notify_text">当前温度 %1$s。若 1 分钟内未操作，将弹出 60 秒自动关机倒计时以防过热。</string>
+    <string name="aurora_thermal_guard_notify_text_charging">充电时温度正在快速升高（%1$s），请检查手机是否被遮盖。若 1 分钟内未操作，将启动 60 秒自动关机倒计时。</string>
+    <string name="aurora_thermal_guard_action_ignore">忽略</string>
+    <string name="aurora_thermal_guard_action_cancel_ignore">取消并忽略</string>
+    <string name="aurora_thermal_guard_action_shutdown_now">立即关机</string>
+    <string name="aurora_thermal_guard_countdown_title">过热保护即将关机</string>
+    <string name="aurora_thermal_guard_countdown_message">检测到设备温度正在快速升高（%1$s）。为防止不知情过热，手机将在 %2$d 秒后自动关机。</string>
+    <string name="aurora_thermal_guard_countdown_message_charging">检测到充电时设备温度正在快速升高（%1$s）。为防止闷热过温，手机将在 %2$d 秒后自动关机。</string>
+    <string name="aurora_thermal_guard_countdown_dry_run_suffix">\n（演练模式：倒计时结束不执行真关机）</string>
+</resources>

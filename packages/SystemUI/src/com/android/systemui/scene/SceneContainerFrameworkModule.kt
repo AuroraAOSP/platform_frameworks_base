@@ -110,6 +110,7 @@ interface SceneContainerFrameworkModule {
         fun containerConfig(
             context: Context,
             lockPatternUtils: LockPatternUtils,
+            clockFace: java.util.Optional<com.android.systemui.prism.LockscreenClockFace>,
         ): SceneContainerConfig {
             // Include the shade and quick settings scenes if:
             // 1. Dual Shade is disabled, or
@@ -163,7 +164,7 @@ interface SceneContainerFrameworkModule {
                             putAll(arrayOf(Scenes.Shade to 4, Scenes.QuickSettings to 5))
                         }
                     },
-                transitionsBuilder = SceneContainerTransitions(),
+                transitionsBuilder = SceneContainerTransitions(clockFace.orElse(null)),
             )
         }
     }

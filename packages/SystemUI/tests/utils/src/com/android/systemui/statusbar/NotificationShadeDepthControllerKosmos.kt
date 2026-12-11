@@ -53,6 +53,8 @@ var Kosmos.notificationShadeDepthController by Fixture {
             applicationScope = applicationCoroutineScope,
             desktopModeRepository = desktopModeRepository,
             dumpManager = dumpManager,
+            secureSettingsRepository =
+                com.android.systemui.shared.settings.data.repository.FakeSecureSettingsRepository(),
         )
         .apply { root = mock<View>() }
 }

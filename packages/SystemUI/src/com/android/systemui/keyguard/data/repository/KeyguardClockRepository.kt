@@ -21,6 +21,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import com.android.keyguard.ClockEventController
 import com.android.systemui.animation.GSFAxes
+import com.android.systemui.clocks.ClockStyle
 import com.android.systemui.common.ui.data.repository.ConfigurationRepository
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
@@ -98,7 +99,14 @@ constructor(
     override val forcedClockSize: Flow<ClockSize?> =
         if (featureFlags.isEnabled(Flags.LOCKSCREEN_ENABLE_LANDSCAPE)) {
             configurationRepository.onAnyConfigurationChange.map {
-                if (context.resources.getBoolean(R.bool.force_small_clock_on_lockscreen)) {
+                if (
+                    context.resources.getBoolean(R.bool.force_small_clock_on_lockscreen) ||
+                    secureSettings.getIntForUser(
+                        ClockStyle.CLOCK_STYLE_KEY,
+                        0,
+                        UserHandle.USER_CURRENT,
+                    ) != 0
+                ) {
                     ClockSize.SMALL
                 } else {
                     null
@@ -161,14 +169,18 @@ constructor(
             )
 
     private fun getClockSize(): ClockSizeSetting {
-        return ClockSizeSetting.fromSettingValue(
-            secureSettings.getIntForUser(
-                Settings.Secure.LOCKSCREEN_USE_DOUBLE_LINE_CLOCK,
-                context.resources.getInteger(
-                    com.android.internal.R.integer.config_doublelineClockDefault
-                ),
-                UserHandle.USER_CURRENT,
-            )
+        val isDoubleLineClock = secureSettings.getIntForUser(
+            Settings.Secure.LOCKSCREEN_USE_DOUBLE_LINE_CLOCK,
+            context.resources.getInteger(
+                com.android.internal.R.integer.config_doublelineClockDefault
+            ),
+            UserHandle.USER_CURRENT,
         )
+        val clockStyleEnabled = secureSettings.getIntForUser(
+            ClockStyle.CLOCK_STYLE_KEY,
+            0,
+            UserHandle.USER_CURRENT,
+        ) != 0
+        return ClockSizeSetting.fromSettingValue(if (clockStyleEnabled) 0 else isDoubleLineClock)
     }
 }

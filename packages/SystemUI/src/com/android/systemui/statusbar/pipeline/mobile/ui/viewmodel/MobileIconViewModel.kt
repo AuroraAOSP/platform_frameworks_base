@@ -344,7 +344,9 @@ private class CellularIconViewModel(
         if (!constants.shouldShowActivityConfig) {
             flowOf(null)
         } else {
-            iconInteractor.activity
+            combine(iconInteractor.activity, constants.networkActivityHidden) { activity, hidden ->
+                if (hidden) null else activity
+            }
         }
 
     override val activityInVisible: Flow<Boolean> =
@@ -359,7 +361,7 @@ private class CellularIconViewModel(
 
     override val activityContainerVisible: Flow<Boolean> =
         if (SystemStatusIconsInCompose.isEnabled) {
-                flowOf(constants.shouldShowActivityConfig)
+                constants.networkActivityHidden.map { constants.shouldShowActivityConfig && !it }
             } else {
                 activity.map { it != null && (it.hasActivityIn || it.hasActivityOut) }
             }

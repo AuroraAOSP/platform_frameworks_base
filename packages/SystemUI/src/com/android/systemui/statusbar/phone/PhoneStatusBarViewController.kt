@@ -15,8 +15,13 @@
  */
 package com.android.systemui.statusbar.phone
 
+import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.StatusBarManager.WINDOW_STATUS_BAR
+import android.content.Intent
 import android.content.res.Resources
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.Log
 import android.view.Display.DEFAULT_DISPLAY
 import android.view.GestureDetector
@@ -24,6 +29,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManagerGlobal
 import androidx.annotation.VisibleForTesting
 import com.android.systemui.Gefingerpoken
 import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.DisplayAware
@@ -244,10 +250,41 @@ private constructor(
     }
 
     private fun animateExpandQs() {
+        if (openDesktopControls()) return
         if (shadeModeInteractor.isDualShade) {
             shadeController.animateExpandQs()
         } else {
             shadeController.animateExpandShade()
+        }
+    }
+
+    private fun openDesktopControls(): Boolean {
+        val display = mView.display ?: return false
+        if (display.displayId == DEFAULT_DISPLAY || !display.canHostTasks() ||
+            mView.context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
+        ) return false
+        val userId = ActivityManager.getCurrentUser()
+        val resolver = mView.context.contentResolver
+        if (Settings.Secure.getIntForUser(
+                resolver, Settings.Secure.UWU_EXTERNAL_DESKTOP_ENABLED, 0, userId,
+            ) == 0 || Settings.Secure.getIntForUser(
+                resolver, Settings.Secure.MIRROR_BUILT_IN_DISPLAY, 0, userId,
+            ) != 0 || Settings.Secure.getIntForUser(
+                resolver, "penguin_dex_control_centre", 1, userId,
+            ) == 0
+        ) return false
+        return try {
+            val wm = WindowManagerGlobal.getWindowManagerService()
+            wm?.isEligibleForDesktopMode(display.displayId) == true &&
+                mView.context.startServiceAsUser(
+                    Intent("com.penguin.dex.action.CONTROL_CENTRE")
+                        .setClassName("com.penguin.dex", "com.penguin.dex.DexService")
+                        .putExtra("display", display.displayId),
+                    UserHandle.of(userId),
+                ) != null
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not open desktop controls", error)
+            false
         }
     }
 

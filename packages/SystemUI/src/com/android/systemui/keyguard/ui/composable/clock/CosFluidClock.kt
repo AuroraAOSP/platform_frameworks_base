@@ -1,0 +1,434 @@
+/*
+ * Copyright (C) 2026 The PenguinOS Project
+ * Copyright (C) 2026 AuroraAOSP
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.systemui.keyguard.ui.composable.clock
+
+import android.app.WallpaperManager
+import android.content.Context
+import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
+import com.android.compose.modifiers.onUnplaced
+import com.android.systemui.clocks.ClockStyle
+import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.keyguard.data.repository.InWindowLauncherUnlockAnimationRepository
+import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.prism.PrismFluidClockConfig
+import com.android.systemui.prism.PrismFluidClockParams
+import com.android.systemui.prism.PrismGlassConfig
+import com.android.systemui.prism.PrismGlassSupport
+import com.android.systemui.shared.clocks.ClockRegistry
+import com.android.systemui.shared.clocks.DEFAULT_CLOCK_ID
+import com.android.systemui.shared.clocks.FluidDigits
+import com.android.systemui.shared.system.smartspace.SmartspaceState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.inject.Inject
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+data class FluidClockPose(val left: Float, val top: Float, val textSize: Float, val height: Float) {
+    fun lerp(to: FluidClockPose, f: Float) =
+        FluidClockPose(
+            left + (to.left - left) * f,
+            top + (to.top - top) * f,
+            textSize + (to.textSize - textSize) * f,
+            height + (to.height - height) * f,
+        )
+}
+
+@SysUISingleton
+class CosFluidClockFace
+@Inject
+constructor(
+    @Application context: Context,
+    private val clockRegistry: ClockRegistry,
+    private val launcherState: InWindowLauncherUnlockAnimationRepository,
+) : LockscreenClockFace {
+    private var motionParams by mutableStateOf(PrismFluidClockConfig.params())
+    private var defaultFace by mutableStateOf(true)
+    private var customStyle by mutableStateOf(0)
+    private var handedOff by mutableStateOf(false)
+
+    private data class ClockRegion(val large: Boolean, val bounds: ComposeRect)
+    private val regions = mutableStateMapOf<Any, ClockRegion>()
+    private var screenOffset = Offset.Zero
+    private var lastDigits: Rect? = null
+    private var lastHeight = 0
+    private var stateAtHandoff: SmartspaceState? = null
+    private var lastPose: FluidClockPose? = null
+    private var lastTime = ""
+    private var lastAlpha = 0f
+    private var lastTint = WHITE
+    private var holdAlpha by mutableFloatStateOf(1f)
+
+    init {
+        val resolver = context.contentResolver
+        val mainHandler = Handler(Looper.getMainLooper())
+        val readStyle = {
+            customStyle = Settings.Secure.getInt(resolver, ClockStyle.CLOCK_STYLE_KEY, 0)
+        }
+        readStyle()
+        val observer =
+            object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) = readStyle()
+            }
+        resolver.registerContentObserver(
+            Settings.Secure.getUriFor(ClockStyle.CLOCK_STYLE_KEY),
+            false,
+            observer,
+        )
+        PrismFluidClockConfig.registerListener {
+            mainHandler.post { motionParams = PrismFluidClockConfig.params() }
+        }
+        val face = { defaultFace = clockRegistry.currentClockId == DEFAULT_CLOCK_ID }
+        face()
+        clockRegistry.registerClockChangeListener(
+            object : ClockRegistry.ClockChangeListener {
+                override fun onCurrentClockChanged() = face()
+            }
+        )
+    }
+
+    override val cosUnlock: Boolean
+        get() = motionParams.enabled
+
+    override val isEnabled: Boolean
+        get() = motionParams.enabled && motionParams.useFluidDigits && defaultFace && customStyle == 0
+
+    override val fadeEnd: Float
+        get() = motionParams.fadeEnd
+
+    @Composable
+    override fun Placeholder(large: Boolean, modifier: Modifier) {
+        val density = LocalDensity.current
+        val owner = remember(large) { Any() }
+        DisposableEffect(owner) { onDispose { regions.remove(owner) } }
+        val sized =
+            if (large) modifier
+            else modifier.fillMaxWidth().height(with(density) { smallHeight(this, motionParams).toDp() })
+        Box(
+            sized.onPlaced { regions[owner] = ClockRegion(large, it.boundsInWindow()) }
+                .onUnplaced { regions.remove(owner) }
+        )
+    }
+
+    @Composable
+    override fun Overlay(alpha: () -> Float, unlocking: () -> Float) {
+        val context = LocalContext.current
+        val density = LocalDensity.current
+        val view = LocalView.current
+        val params = motionParams
+        DisposableEffect(Unit) {
+            handedOff = false
+            onDispose {
+                handedOff = false
+                lastDigits = null
+                lastPose = null
+                PrismGlassSupport.releaseFluidClockGlyphs()
+            }
+        }
+        val now by
+            produceState(System.currentTimeMillis()) {
+                while (true) {
+                    value = System.currentTimeMillis()
+                    delay(60_000 - value % 60_000)
+                }
+            }
+        val tint = remember { wallpaperTint(context) }
+        val launcherNow by launcherState.launcherSmartspaceState.collectAsState()
+        LaunchedEffect(handedOff) {
+            holdAlpha = 1f
+            if (handedOff) {
+                delay(HANDOFF_TIMEOUT_MS)
+                animate(1f, 0f, animationSpec = tween(HANDOFF_FADE_MS, easing = LinearEasing)) { v, _ ->
+                    holdAlpha = v
+                }
+            }
+        }
+        val time = remember(now) {
+            DateFormat.format(if (DateFormat.is24HourFormat(context)) "HH:mm" else "hh:mm", now)
+                .toString()
+        }
+        val date = remember(now) { SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date(now)) }
+        val digitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+        val maskPaint = remember {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        }
+        val datePaint = remember {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                textAlign = Paint.Align.CENTER
+            }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val selected =
+                regions.values.lastOrNull { it.large && !it.bounds.isEmpty }
+                    ?: regions.values.lastOrNull { !it.bounds.isEmpty }
+                    ?: run {
+                        PrismGlassSupport.releaseFluidClockGlyphs()
+                        return@Canvas
+                    }
+            val large = selected.large
+            val region = selected.bounds
+            val surfaceLoc = IntArray(2).also { view.getLocationInSurface(it) }
+            val useGlassGlyphs = params.glassDigits && PrismGlassConfig.lockEnabled()
+
+            if (handedOff) {
+                val pose = lastPose ?: return@Canvas
+                val hold = holdAlpha
+                if (hold <= 0f || launcherNow !== stateAtHandoff) {
+                    PrismGlassSupport.releaseFluidClockGlyphs()
+                    return@Canvas
+                }
+                val effAlpha = (lastAlpha * hold).coerceIn(0f, 1f)
+                val renderedGlass = if (useGlassGlyphs) {
+                    renderGlyphGlass(view, surfaceLoc, lastTime, pose, effAlpha, maskPaint)
+                } else {
+                    PrismGlassSupport.releaseFluidClockGlyphs()
+                    false
+                }
+                if (!renderedGlass) {
+                    val bottom = pose.top + pose.textSize * FluidDigits.heightEm(pose.height)
+                    digitPaint.shader =
+                        LinearGradient(0f, pose.top, 0f, bottom, WHITE, lastTint, Shader.TileMode.CLAMP)
+                    digitPaint.alpha = (255 * effAlpha).roundToInt()
+                    drawIntoCanvas {
+                        FluidDigits.draw(
+                            it.nativeCanvas,
+                            lastTime,
+                            pose.left,
+                            pose.top,
+                            pose.textSize,
+                            pose.height,
+                            digitPaint,
+                        )
+                    }
+                }
+                return@Canvas
+            }
+
+            val location = IntArray(2).also { view.getLocationOnScreen(it) }
+            screenOffset = Offset(location[0].toFloat(), location[1].toFloat())
+            val a = alpha().coerceIn(0f, 1f)
+            if (a <= 0f) {
+                PrismGlassSupport.releaseFluidClockGlyphs()
+                return@Canvas
+            }
+            val p = unlocking().coerceIn(0f, 1f)
+
+            val rest = restPose(region, large, time, density, params)
+            val home = landing() ?: homePose(size.width, size.height, time, density, params)
+            val pose = rest.lerp(home, params.followHandFactor * p)
+            val h = pose.height.roundToInt().coerceIn(1, 1000)
+            val width = FluidDigits.width(time, pose.textSize)
+            val bottom = pose.top + pose.textSize * FluidDigits.heightEm(pose.height)
+            lastDigits =
+                Rect(
+                    (pose.left + screenOffset.x).roundToInt(),
+                    (pose.top + screenOffset.y).roundToInt(),
+                    (pose.left + width + screenOffset.x).roundToInt(),
+                    (bottom + screenOffset.y).roundToInt(),
+                )
+            lastHeight = h
+            lastPose = pose
+            lastTime = time
+            lastAlpha = a
+            lastTint = tint
+
+            val dateSize = with(density) { (if (large) 17.sp else 14.sp).toPx() }
+            datePaint.textSize = dateSize
+            datePaint.color = WHITE
+            datePaint.alpha = (230 * a * (1f - (p * 4f).coerceAtMost(1f))).roundToInt()
+
+            val renderedGlass = if (useGlassGlyphs) {
+                renderGlyphGlass(view, surfaceLoc, time, pose, a, maskPaint)
+            } else {
+                PrismGlassSupport.releaseFluidClockGlyphs()
+                false
+            }
+
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.drawText(
+                    date,
+                    pose.left + width / 2f,
+                    pose.top - with(density) { 10.dp.toPx() },
+                    datePaint,
+                )
+                if (!renderedGlass) {
+                    digitPaint.shader =
+                        LinearGradient(0f, pose.top, 0f, bottom, WHITE, tint, Shader.TileMode.CLAMP)
+                    digitPaint.alpha = (255 * a).roundToInt()
+                    FluidDigits.draw(native, time, pose.left, pose.top, pose.textSize, pose.height, digitPaint)
+                }
+            }
+        }
+    }
+
+    private fun renderGlyphGlass(
+        hostView: android.view.View,
+        surfaceLoc: IntArray,
+        time: String,
+        pose: FluidClockPose,
+        alpha: Float,
+        maskPaint: Paint,
+    ): Boolean {
+        val width = FluidDigits.width(time, pose.textSize)
+        val height = pose.textSize * FluidDigits.heightEm(pose.height)
+        val pad = (pose.textSize * 0.14f).coerceAtLeast(12f)
+        val left = floor(pose.left + surfaceLoc[0] - pad).toInt().coerceAtLeast(0)
+        val top = floor(pose.top + surfaceLoc[1] - pad).toInt().coerceAtLeast(0)
+        val right = ceil(pose.left + width + surfaceLoc[0] + pad).toInt()
+        val bottom = ceil(pose.top + height + surfaceLoc[1] + pad).toInt()
+        if (right <= left || bottom <= top) return false
+        val rect = Rect(left, top, right, bottom)
+        val localLeft = pose.left + surfaceLoc[0] - left
+        val localTop = pose.top + surfaceLoc[1] - top
+        return PrismGlassSupport.renderFluidClockGlyphs(hostView, rect, alpha) { canvas ->
+            FluidDigits.draw(canvas, time, localLeft, localTop, pose.textSize, pose.height, maskPaint)
+        }
+    }
+
+    override fun handoff(): LockscreenClockFace.Handoff? {
+        if (!isEnabled || handedOff) return null
+        val digits = lastDigits ?: return null
+        return LockscreenClockFace.Handoff(Rect(digits), lastHeight)
+    }
+
+    override fun onHandedOff() {
+        stateAtHandoff = launcherState.launcherSmartspaceState.value
+        handedOff = true
+    }
+
+    override fun onHandoffFinished() {
+        handedOff = false
+    }
+
+    private fun smallHeight(density: Density, params: PrismFluidClockParams): Float =
+        with(density) {
+            14.sp.toPx() + 10.dp.toPx() +
+                SMALL_SIZE.toPx() * FluidDigits.heightEm(params.smallStretch) + 12.dp.toPx()
+        }
+
+    private fun restPose(
+        region: ComposeRect,
+        large: Boolean,
+        time: String,
+        density: Density,
+        params: PrismFluidClockParams,
+    ): FluidClockPose =
+        with(density) {
+            val dateRow = (if (large) 17.sp else 14.sp).toPx() + 10.dp.toPx()
+            if (large) {
+                val size = minOf(LARGE_SIZE.toPx(), region.width * 0.84f / FluidDigits.width(time, 1f))
+                val inset = LARGE_INSET.toPx()
+                val room = region.height - inset - dateRow - 24.dp.toPx()
+                val height = ((room / size - 0.742f) / 0.003456f)
+                    .coerceIn(params.smallStretch, params.largeStretch)
+                FluidClockPose(centred(region, time, size), region.top + inset + dateRow, size, height)
+            } else {
+                val size = SMALL_SIZE.toPx()
+                FluidClockPose(centred(region, time, size), region.top + dateRow, size, params.smallStretch)
+            }
+        }
+
+    private fun landing(): FluidClockPose? {
+        val state = launcherState.launcherSmartspaceState.value ?: return null
+        if (!state.visibleOnScreen || state.boundsOnScreen.isEmpty) return null
+        val digits = state.boundsOnScreen
+        val height = digits.height().toFloat()
+        val size = digits.width() / FluidDigits.width("00:00", 1f)
+        val fontHeight = FluidDigits.stretchFor(height, size).coerceIn(1f, 1000f)
+        return FluidClockPose(digits.left - screenOffset.x, digits.top - screenOffset.y, size, fontHeight)
+    }
+
+    private fun homePose(
+        width: Float,
+        height: Float,
+        time: String,
+        density: Density,
+        params: PrismFluidClockParams,
+    ) =
+        with(density) {
+            val size = HOME_SIZE.toPx()
+            val region = ComposeRect(0f, 0f, width, height)
+            FluidClockPose(centred(region, time, size), height * 0.57f, size, params.homeStretch)
+        }
+
+    private fun centred(region: ComposeRect, time: String, size: Float): Float =
+        region.left + (region.width - FluidDigits.width(time, size)) / 2f
+
+    private fun wallpaperTint(context: Context): Int {
+        val manager = WallpaperManager.getInstance(context)
+        val colors =
+            runCatching {
+                manager.getWallpaperColors(WallpaperManager.FLAG_LOCK)
+                    ?: manager.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            }.getOrNull() ?: return LAVENDER
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(colors.primaryColor.toArgb(), hsl)
+        hsl[1] = hsl[1].coerceAtMost(0.6f)
+        hsl[2] = 0.84f
+        return ColorUtils.HSLToColor(hsl)
+    }
+
+    private companion object {
+        val LARGE_SIZE = 104.dp
+        val SMALL_SIZE = 68.dp
+        val HOME_SIZE = 84.dp
+        val LARGE_INSET = 18.dp
+        const val WHITE = -1
+        const val LAVENDER = 0xFFD9CCFF.toInt()
+        const val HANDOFF_TIMEOUT_MS = 180L
+        const val HANDOFF_FADE_MS = 100
+    }
+}

@@ -21,6 +21,7 @@ import com.android.systemui.CoreStartable
 import com.android.systemui.LatencyTester
 import com.android.systemui.SliceBroadcastRelayHandler
 import com.android.systemui.accessibility.Magnification
+import com.android.systemui.aurora.burnincare.OledBurnInCareCoreStartable
 import com.android.systemui.back.domain.interactor.BackActionInteractor
 import com.android.systemui.biometrics.BiometricNotificationService
 import com.android.systemui.bouncer.domain.startable.BouncerStartable
@@ -42,7 +43,10 @@ import com.android.systemui.keyguard.KeyguardViewMediator
 import com.android.systemui.keyguard.data.quickaffordance.MuteQuickAffordanceCoreStartable
 import com.android.systemui.keyguard.ui.binder.KeyguardDismissActionBinder
 import com.android.systemui.keyguard.ui.binder.KeyguardDismissBinder
+import com.android.systemui.lockscreen.PrismClockThemeStartable
+import com.android.systemui.lockscreen.PrismGlassStartable
 import com.android.systemui.log.SessionTracker
+import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.media.RingtonePlayer
 import com.android.systemui.media.dialog.MediaOutputSwitcherDialogUI
 import com.android.systemui.media.taptotransfer.MediaTttCommandLineHelper
@@ -364,4 +368,28 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(KeyguardSmartspaceStartable::class)
     abstract fun bindKeyguardSmartspaceStartable(impl: KeyguardSmartspaceStartable): CoreStartable
+
+    /** Inject into MediaSessionManager. */
+    @Binds
+    @IntoMap
+    @ClassKey(MediaSessionManager::class)
+    abstract fun bindMediaSessionManager(impl: MediaSessionManager): CoreStartable
+
+    /** Inject into PrismClockThemeStartable. */
+    @Binds
+    @IntoMap
+    @ClassKey(PrismClockThemeStartable::class)
+    abstract fun bindPrismClockThemeStartable(impl: PrismClockThemeStartable): CoreStartable
+
+    /** Inject into PrismGlassStartable. */
+    @Binds
+    @IntoMap
+    @ClassKey(PrismGlassStartable::class)
+    abstract fun bindPrismGlassStartable(impl: PrismGlassStartable): CoreStartable
+
+    /** Inject into OledBurnInCareCoreStartable. */
+    @Binds
+    @IntoMap
+    @ClassKey(OledBurnInCareCoreStartable::class)
+    abstract fun bindOledBurnInCareCoreStartable(impl: OledBurnInCareCoreStartable): CoreStartable
 }

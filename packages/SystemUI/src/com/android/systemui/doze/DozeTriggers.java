@@ -30,6 +30,7 @@ import android.content.IntentFilter;
 import android.hardware.display.AmbientDisplayConfiguration;
 import android.os.SystemClock;
 import android.os.UserHandle;
+import android.provider.Settings;
 import android.text.format.Formatter;
 import android.util.IndentingPrintWriter;
 import android.util.Log;
@@ -345,6 +346,20 @@ public class DozeTriggers implements DozeMachine.Part {
                     if (shouldDropPickupEvent())  {
                         mDozeLog.traceSensorEventDropped(pulseReason, "keyguard occluded");
                         return;
+                    }
+                    final boolean liftToShowAod = Settings.Secure.getIntForUser(
+                            mContext.getContentResolver(),
+                            AuroraAodBrightnessMath.KEY_LIFT_TO_SHOW,
+                            1, UserHandle.USER_CURRENT) == 1;
+                    if (liftToShowAod) {
+                        final State state = mMachine.getState();
+                        if (state == State.DOZE_AOD || state == State.DOZE_PULSING) {
+                            AuroraAodBrightnessMath.notifyLiftToShow();
+                            return;
+                        } else if (state == State.DOZE || state == State.DOZE_AOD_PAUSED) {
+                            requestPulse(DozeLog.REASON_SENSOR_PICKUP, true, null);
+                            return;
+                        }
                     }
                     gentleWakeUp(pulseReason);
                 } else if (isUdfpsLongPress) {

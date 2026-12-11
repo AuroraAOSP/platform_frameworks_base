@@ -297,8 +297,37 @@ public class DozeParameters implements
      * If minmode is active, always on is enabled to control the screen off animation.
      * @return {@code true} if enabled and available.
      */
-    public boolean getAlwaysOn() {
+    /**
+     * True only when persistent Always-On Display (`doze_always_on=1`) is enabled and not
+     * suppressed by battery saver.
+     */
+    public boolean isPersistentAlwaysOn() {
         return (mDozeAlwaysOn && !mBatteryController.isAodPowerSave()) || isMinModeActive();
+    }
+
+    /**
+     * True when persistent Always-On Display is OFF, but the user enabled transient screen-off
+     * AOD animation (`aurora_aod_screen_off_animation`, default on): power-button screen-off still
+     * plays the full AOD screen-off animation and brief active AOD window, then turns the screen
+     * completely OFF instead of staying in low-refresh always-on Doze.
+     */
+    public boolean isTransientScreenOffAodEnabled() {
+        if (mDozeAlwaysOn || mBatteryController.isAodPowerSave() || getDisplayNeedsBlanking()) {
+            return false;
+        }
+        try {
+            return android.provider.Settings.Secure.getIntForUser(
+                    mUserTracker.getUserContext().getContentResolver(),
+                    "aurora_aod_screen_off_animation",
+                    1,
+                    mUserTracker.getUserId()) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public boolean getAlwaysOn() {
+        return isPersistentAlwaysOn() || isTransientScreenOffAodEnabled();
     }
 
     /**

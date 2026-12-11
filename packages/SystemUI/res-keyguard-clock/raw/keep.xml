@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@layout/keyguard_clock_*,@layout/keyguard_anci_*,@layout/keyguard_spark*,@font/*,@drawable/clock_*,@drawable/anci_*,@drawable/ls_bg_*,@drawable/SparkCircle*,@drawable/lockscreen_clock_*,@raw/ovalium,@raw/rectangle,@raw/wallet" />

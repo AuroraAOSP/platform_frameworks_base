@@ -42,6 +42,7 @@ import com.android.systemui.statusbar.notification.domain.interactor.Notificatio
 import com.android.systemui.statusbar.policy.domain.interactor.DeviceProvisioningInteractor
 import com.android.systemui.util.kotlin.Utils.Companion.toQuad
 import com.android.systemui.utils.coroutines.flow.flatMapLatestConflated
+import com.android.systemui.wallpapers.data.repository.WallpaperRepository
 import dagger.Lazy
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,7 @@ constructor(
     powerInteractor: PowerInteractor,
     @Application val scope: CoroutineScope,
     private val onBootTransitionInteractor: OnBootTransitionInteractor,
+    wallpaperRepository: WallpaperRepository,
 ) {
     private val defaultSurfaceBehindVisibility =
         combine(
@@ -231,20 +233,27 @@ constructor(
      * first place.
      */
     private val goneToLockscreenLsVisibility =
-        powerInteractor.detailedWakefulness
-            .map {
-                if (it.powerButtonLaunchGestureTriggered) {
+        combine(
+                powerInteractor.detailedWakefulness,
+                wallpaperRepository.aliveHandlesAodTransition,
+            ) { wakefulness, aliveHandlesAod ->
+                if (wakefulness.powerButtonLaunchGestureTriggered) {
                     false to "Gone -> Lockscreen, power button launch"
+                } else if (aliveHandlesAod) {
+                    // Alive draws its own home/app-to-AOD wallpaper animation while keeping
+                    // LightRevealScrim transparent. Report lockscreen visible immediately so WM
+                    // hides launcher icons and any foreground app before the animation plays.
+                    true to "Gone -> Lockscreen, Alive handles AOD transition"
                 } else if (!keyguardInteractor.isAodAvailable.value) {
                     // If AOD is disabled, we don't need to keep the app content visible for the
                     // screen off animation since we're doing the screenshot fade. However, to
                     // ensure there's no flicker when doing the double-tap power gesture, we need
                     // to wait until we're fully asleep (rather than GOING_TO_SLEEP) since the
                     // display remains on briefly before starting the screenshot fade.
-                    (it.internalWakefulnessState == WakefulnessState.ASLEEP) to
-                        "Gone -> Lockscreen, no AOD, wakefulness=${it.internalWakefulnessState}"
+                    (wakefulness.internalWakefulnessState == WakefulnessState.ASLEEP) to
+                        "Gone -> Lockscreen, no AOD, wakefulness=${wakefulness.internalWakefulnessState}"
                 } else {
-                    it.isAwake() to "Gone -> Lockscreen, awake: ${it.isAwake()}"
+                    wakefulness.isAwake() to "Gone -> Lockscreen, awake: ${wakefulness.isAwake()}"
                 }
             }
             .distinctUntilChanged()

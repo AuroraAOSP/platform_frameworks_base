@@ -77,6 +77,8 @@ class ModernStatusBarWifiViewTest : SysuiTestCase() {
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        org.mockito.Mockito.`when`(connectivityConstants.networkActivityHidden)
+            .thenReturn(kotlinx.coroutines.flow.flowOf(false))
         // To ensure testable resources are being used.
         context.orCreateTestableResources
         testableLooper = TestableLooper.get(this)

@@ -97,10 +97,7 @@ constructor(
      * maxBlurRadius for AOD wallpaper blur.
      */
     fun blurRadiusOfRatioForAod(ratio: Float): Float {
-        if (ratio == 0f) {
-            return 0f
-        }
-        return MathUtils.lerp(minBlurRadius, maxBlurRadius / 2, ratio)
+        return 0f
     }
 
     /** Translates a blur radius in pixels to a ratio between 0 to 1. */

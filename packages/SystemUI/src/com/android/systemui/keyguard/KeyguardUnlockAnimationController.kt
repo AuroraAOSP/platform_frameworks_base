@@ -164,7 +164,10 @@ constructor(
     private val notificationShadeWindowController: NotificationShadeWindowController,
     private val powerManager: PowerManager,
     private val wallpaperManager: WallpaperManager,
+    clockFace: java.util.Optional<com.android.systemui.prism.LockscreenClockFace> = java.util.Optional.empty(),
 ) : KeyguardStateController.Callback, ISysuiUnlockAnimationController.Stub() {
+    private val clockFace = clockFace.orElse(null)
+    private var handingOffClock = false
 
     interface KeyguardUnlockAnimationListener {
         /**
@@ -603,6 +606,7 @@ constructor(
         this.openingWallpapers = openingWallpapers
         this.closingWallpapers = closingWallpapers
         surfaceBehindRemoteAnimationStartTime = startTime
+        handingOffClock = clockFace?.cosUnlock == true && isSupportedLauncherUnderneath()
 
         // If we specifically requested that the surface behind be made visible (vs. it being made
         // visible because we're unlocking), then we're in the middle of a swipe-to-unlock touch
@@ -954,6 +958,7 @@ constructor(
                 // If the screen has turned back off, the unlock animation is going to be cancelled,
                 // so set the surface alpha to 0f so it's no longer visible.
                 !powerManager.isInteractive -> 0f
+                handingOffClock -> 1f
                 else -> surfaceBehindAlpha
             }
 
@@ -968,8 +973,9 @@ constructor(
                 // If we're dismissing via swipe to the Launcher, we'll play in-window scale
                 // animations, so don't also scale the window.
                 if (
-                    keyguardStateController.isDismissingFromSwipe &&
-                        willUnlockWithInWindowLauncherAnimations
+                    handingOffClock ||
+                        (keyguardStateController.isDismissingFromSwipe &&
+                            willUnlockWithInWindowLauncherAnimations)
                 ) {
                     scaleFactor = 1f
                 }
@@ -978,7 +984,8 @@ constructor(
                 surfaceBehindMatrix.setTranslate(
                     surface.endState.bounds.left,
                     surface.endState.bounds.top +
-                        surfaceHeight * SURFACE_BEHIND_START_TRANSLATION_Y * (1f - amount),
+                        if (handingOffClock) 0f
+                        else surfaceHeight * SURFACE_BEHIND_START_TRANSLATION_Y * (1f - amount),
                 )
 
                 // Scale up from a point at the center-bottom of the surface.

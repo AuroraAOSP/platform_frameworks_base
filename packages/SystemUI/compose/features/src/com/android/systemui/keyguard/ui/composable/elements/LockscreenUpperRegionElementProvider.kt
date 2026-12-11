@@ -17,6 +17,12 @@
 package com.android.systemui.keyguard.ui.composable.elements
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import android.provider.Settings
+import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -33,9 +39,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,6 +54,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.android.systemui.clocks.ClockStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.window.core.layout.WindowSizeClass
@@ -222,6 +235,7 @@ constructor(
             val narrowPadding =
                 dimensionResource(R.dimen.notification_side_paddings_single) +
                     dimensionResource(R.dimen.notification_panel_margin_horizontal)
+            val customStyle = rememberCustomClockStyle()
 
             NestedScenes(
                 sceneKey =
@@ -246,10 +260,12 @@ constructor(
                 modifier = Modifier.padding(horizontal = narrowPadding).then(modifier),
                 debugName = "NarrowLayout - Clocks",
             ) {
-                scene(NarrowScenes.LargeClock) { LockscreenElement(Region.Clock.Large) }
+                scene(NarrowScenes.LargeClock) {
+                    if (customStyle != 0) CustomClockView() else LockscreenElement(Region.Clock.Large)
+                }
                 scene(NarrowScenes.SmallClock) {
                     Column {
-                        LockscreenElement(Region.Clock.Small)
+                        if (customStyle != 0) CustomClockView() else LockscreenElement(Region.Clock.Small)
                         MediaCarousel(Modifier.align(Alignment.Start))
                         Notifications(aodAlignment = Alignment.TopStart)
                     }
@@ -406,7 +422,7 @@ constructor(
                 modifier = Modifier.fillMaxSize().then(modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                LockscreenElement(Region.Clock.Large)
+                if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Large)
                 AODNotifications(Modifier.align(notifAlignment))
             }
         }
@@ -420,7 +436,9 @@ constructor(
                     MediaCarousel(Modifier.align(Alignment.Start))
                     Notifications(aodAlignment = Alignment.TopStart)
                 }
-                EndColumn(useLargeClockPadding = true) { LockscreenElement(Region.Clock.Large) }
+                EndColumn(useLargeClockPadding = true) {
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Large)
+                }
             }
         }
 
@@ -430,7 +448,7 @@ constructor(
         ) {
             TwoColumn(modifier) {
                 StartColumn {
-                    LockscreenElement(Region.Clock.Small)
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Small)
                     MediaCarousel(Modifier.align(Alignment.Start))
                     Notifications(aodAlignment = Alignment.TopStart)
                 }
@@ -442,7 +460,9 @@ constructor(
             modifier: Modifier = Modifier
         ) {
             TwoColumn(modifier) {
-                StartColumn(useLargeClockPadding = true) { LockscreenElement(Region.Clock.Large) }
+                StartColumn(useLargeClockPadding = true) {
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Large)
+                }
                 EndColumn(modifier = Modifier.padding(top = notificationColumnTopPadding())) {
                     Notifications(aodAlignment = Alignment.TopEnd)
                 }
@@ -454,7 +474,9 @@ constructor(
             modifier: Modifier = Modifier
         ) {
             TwoColumn(modifier) {
-                StartColumn(useLargeClockPadding = true) { LockscreenElement(Region.Clock.Large) }
+                StartColumn(useLargeClockPadding = true) {
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Large)
+                }
                 EndColumn(modifier = Modifier.padding(top = notificationColumnTopPadding())) {
                     MediaCarousel(Modifier.align(Alignment.End))
                     Notifications(aodAlignment = Alignment.TopEnd)
@@ -468,7 +490,7 @@ constructor(
         ) {
             TwoColumn(modifier) {
                 StartColumn {
-                    LockscreenElement(Region.Clock.Small)
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Small)
                     MediaCarousel(Modifier.align(Alignment.Start))
                 }
                 EndColumn(modifier = Modifier.padding(top = notificationColumnTopPadding())) {
@@ -482,7 +504,9 @@ constructor(
             modifier: Modifier = Modifier
         ) {
             TwoColumn(modifier) {
-                StartColumn { LockscreenElement(Region.Clock.Small) }
+                StartColumn {
+                    if (rememberCustomClockStyle() != 0) CustomClockView() else LockscreenElement(Region.Clock.Small)
+                }
                 EndColumn(modifier = Modifier.padding(top = notificationColumnTopPadding())) {
                     MediaCarousel(Modifier.align(Alignment.End))
                     Notifications(aodAlignment = Alignment.TopEnd)
@@ -567,6 +591,54 @@ constructor(
             str2 = decision.reason
         }
         return decision.choice
+    }
+
+    @Composable
+    private fun rememberCustomClockStyle(): Int {
+        val readStyle = {
+            runCatching {
+                Settings.Secure.getIntForUser(
+                    context.contentResolver,
+                    ClockStyle.CLOCK_STYLE_KEY,
+                    0,
+                    UserHandle.USER_CURRENT,
+                )
+            }.getOrDefault(0)
+        }
+        var style by remember { mutableIntStateOf(readStyle()) }
+        DisposableEffect(Unit) {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    style = readStyle()
+                }
+            }
+            runCatching {
+                context.contentResolver.registerContentObserver(
+                    Settings.Secure.getUriFor(ClockStyle.CLOCK_STYLE_KEY),
+                    false,
+                    observer,
+                    UserHandle.USER_ALL,
+                )
+            }
+            onDispose {
+                runCatching { context.contentResolver.unregisterContentObserver(observer) }
+            }
+        }
+        return style
+    }
+
+    @Composable
+    private fun CustomClockView(modifier: Modifier = Modifier) {
+        AndroidView(
+            modifier = modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true),
+            factory = { ctx ->
+                LayoutInflater.from(ctx).inflate(R.layout.keyguard_clock_style, null) as ClockStyle
+            },
+            update = { view ->
+                view.onTimeChanged()
+                view.requestLayout()
+            },
+        )
     }
 
     companion object {

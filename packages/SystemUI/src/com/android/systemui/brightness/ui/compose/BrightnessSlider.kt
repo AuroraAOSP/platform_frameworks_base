@@ -114,6 +114,8 @@ import com.android.systemui.haptics.slider.SeekableSliderTrackerConfig
 import com.android.systemui.haptics.slider.SliderHapticFeedbackConfig
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.prism.prismQsElementGlass
+import com.android.systemui.prism.rememberPrismQsGlassParams
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
 import com.android.systemui.util.policy.PolicyRestriction
@@ -168,13 +170,23 @@ fun BrightnessSlider(
     // not the translucent `surfaceEffect1` overlay used by the default AOSP slider. Measured on the
     // device the overlay renders ~(205,215,223) / lum 0.86 over the QS wallpaper, i.e. only +0.12
     // over the background, while the reference pill is (255,251,255) / lum 0.99.
-    val colors =
+    val glassParams = rememberPrismQsGlassParams()
+    val baseColors =
         if (circular) {
             SystemUISliderColors.Defaults.copy(
                 inactiveTrackColor = MaterialTheme.colorScheme.surface
             )
         } else {
             SystemUISliderColors.Defaults
+        }
+    val colors =
+        if (glassParams != null) {
+            baseColors.copy(
+                inactiveTrackColor = baseColors.inactiveTrackColor.copy(alpha = 0.20f),
+                activeTrackColor = baseColors.activeTrackColor.copy(alpha = 0.72f),
+            )
+        } else {
+            baseColors
         }
 
     // The value state is recreated every time gammaValue changes, so we recreate this derivedState
@@ -248,6 +260,7 @@ fun BrightnessSlider(
         },
         modifier =
             modifier
+                .prismQsElementGlass(androidx.compose.foundation.shape.CircleShape)
                 .sysuiResTag("slider")
                 .semantics(mergeDescendants = true) {
                     this.text = AnnotatedString(contentDescription)

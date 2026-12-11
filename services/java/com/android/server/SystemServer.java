@@ -2226,6 +2226,14 @@ public final class SystemServer implements Dumpable {
             }
             t.traceEnd();
 
+            if (android.os.SystemProperties.getBoolean("ro.aurora.zerotier.system", false)) {
+                try {
+                    com.android.server.aurorazerotier.ZeroTierRouteBridge.publish();
+                } catch (RuntimeException e) {
+                    reportWtf("starting Aurora ZeroTier routing bridge", e);
+                }
+            }
+
             t.traceBegin("StartFontManagerService");
             mSystemServiceManager.startService(new FontManagerService.Lifecycle(context, safeMode));
             t.traceEnd();
@@ -2922,6 +2930,11 @@ public final class SystemServer implements Dumpable {
             mSystemServiceManager.startService(AttestationService.class);
             t.traceEnd();
         }
+
+        t.traceBegin("AppDataBackupService");
+        mSystemServiceManager.startService(
+                com.android.server.appbackup.AppDataBackupService.class);
+        t.traceEnd();
 
         t.traceBegin("StartMediaProjectionManager");
         mSystemServiceManager.startService(MediaProjectionManagerService.class);

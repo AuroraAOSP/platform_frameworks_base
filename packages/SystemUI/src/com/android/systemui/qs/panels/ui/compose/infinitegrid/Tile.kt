@@ -93,6 +93,9 @@ import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.prism.LocalSystemUiGlassVisible
+import com.android.systemui.prism.prismQsElementGlass
+import com.android.systemui.prism.rememberPrismQsGlassParams
 import com.android.systemui.qs.flags.QsDetailedView
 import com.android.systemui.qs.panels.ui.compose.BounceableInfo
 import com.android.systemui.qs.panels.ui.compose.Tooltip
@@ -533,12 +536,28 @@ private fun TileExpandable(
     modifier: Modifier = Modifier,
     content: @Composable (Expandable) -> Unit,
 ) {
+    val glassParams = rememberPrismQsGlassParams()
+    val effectiveColor: () -> Color =
+        if (glassParams != null) {
+            {
+                val base = color()
+                // Keep active accent tiles readable, but let inactive tiles become real
+                // translucent glass instead of an opaque lavender plate.
+                val isAccent = (maxOf(base.red, base.green, base.blue) -
+                    minOf(base.red, base.green, base.blue)) > 0.12f
+                val fill = if (isAccent) 0.34f else 0.16f
+                base.copy(alpha = (base.alpha * fill).coerceIn(0.08f, 0.38f))
+            }
+        } else {
+            color
+        }
     Expandable(
         expandable = expandable,
-        controller = rememberExpandableController(color = color, shape = shape),
+        controller = rememberExpandableController(color = effectiveColor, shape = shape),
         modifier =
             modifier
                 .clip(shape)
+                .prismQsElementGlass(shape)
                 .motionTestValues { squishiness() exportAs TileMotionTestKeys.Squishness }
                 .verticalSquish(squishiness),
         useModifierBasedImplementation = true,
@@ -566,10 +585,23 @@ internal fun CircularIconExpandable(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val glassParams = rememberPrismQsGlassParams()
+    val effectiveColor: () -> Color =
+        if (glassParams != null) {
+            {
+                val base = color()
+                val isAccent = (maxOf(base.red, base.green, base.blue) -
+                    minOf(base.red, base.green, base.blue)) > 0.12f
+                val fill = if (isAccent) 0.36f else 0.18f
+                base.copy(alpha = (base.alpha * fill).coerceIn(0.08f, 0.40f))
+            }
+        } else {
+            color
+        }
     Expandable(
         expandable = expandable,
-        controller = rememberExpandableController(color = color, shape = shape),
-        modifier = modifier.clip(shape),
+        controller = rememberExpandableController(color = effectiveColor, shape = shape),
+        modifier = modifier.clip(shape).prismQsElementGlass(shape),
         useModifierBasedImplementation = true,
     ) {
         content()
@@ -804,12 +836,17 @@ private object TileDefaults {
      */
     @Composable
     @ReadOnlyComposable
-    fun circularTileColors(uiState: TileUiState): TileColors =
-        when (uiState.visualState) {
+    fun circularTileColors(uiState: TileUiState): TileColors {
+        // With glass the icon circle must tint the glass instead of painting an opaque theme
+        // color over it; keep the accent hue but let the backdrop show through.
+        val glass = LocalSystemUiGlassVisible.current
+        return when (uiState.visualState) {
             STATE_ACTIVE ->
                 TileColors(
                     background = Color.Transparent,
-                    iconBackground = MaterialTheme.colorScheme.primary,
+                    iconBackground = MaterialTheme.colorScheme.primary.copy(
+                        alpha = if (glass) 0.34f else 1f,
+                    ),
                     label = MaterialTheme.colorScheme.onSurface,
                     secondaryLabel = MaterialTheme.colorScheme.onSurface,
                     icon = MaterialTheme.colorScheme.onPrimary,
@@ -818,7 +855,9 @@ private object TileDefaults {
             STATE_INACTIVE ->
                 TileColors(
                     background = Color.Transparent,
-                    iconBackground = LocalAndroidColorScheme.current.surfaceEffect2,
+                    iconBackground = LocalAndroidColorScheme.current.surfaceEffect2.copy(
+                        alpha = if (glass) 0.18f else 1f,
+                    ),
                     label = MaterialTheme.colorScheme.onSurface,
                     secondaryLabel = MaterialTheme.colorScheme.onSurface,
                     icon = MaterialTheme.colorScheme.onSurface,
@@ -826,6 +865,7 @@ private object TileDefaults {
 
             else -> circularUnavailableTileColors()
         }
+    }
 
     /**
      * Colors for an unavailable tile in the circular style: like [unavailableTileColors], but the

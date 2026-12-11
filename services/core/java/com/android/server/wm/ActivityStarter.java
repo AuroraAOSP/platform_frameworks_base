@@ -1141,6 +1141,22 @@ class ActivityStarter {
             }
         }
 
+
+        // AuroraOS: KSU late-load lockdown: deny user-app Activity starts until soft-reboot (except allow_pkg).
+        if (err == ActivityManager.START_SUCCESS && aInfo != null
+                && "1".equals(android.os.SystemProperties.get("sys.aurora.ksu.lockdown", "0"))) {
+            final int appUid = aInfo.applicationInfo != null ? aInfo.applicationInfo.uid : -1;
+            if (android.os.UserHandle.getAppId(appUid) >= android.os.Process.FIRST_APPLICATION_UID) {
+                final String pkg = aInfo.packageName;
+                final String allow = android.os.SystemProperties.get("sys.aurora.ksu.allow_pkg", "");
+                if (!"org.auroraos.ksuloading".equals(pkg)
+                        && (allow.isEmpty() || !allow.equals(pkg))) {
+                    Slog.w(TAG, "AuroraOS: KSU late-load lockdown: block start " + pkg);
+                    err = ActivityManager.START_ABORTED;
+                }
+            }
+        }
+
         final int userId = UserHelper.getUserId(aInfo);
         final int launchMode = aInfo != null ? aInfo.launchMode : 0;
         if (err == ActivityManager.START_SUCCESS) {

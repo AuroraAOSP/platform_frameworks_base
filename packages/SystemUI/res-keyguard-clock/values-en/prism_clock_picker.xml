@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="prism_clock_picker_title">Lock screen clock</string>
+    <string name="prism_clock_picker_default">Default (AOSP large clock)</string>
+    <string name="prism_clock_picker_default_preview">AOSP large clock — the stock Android lock-screen clock.</string>
+</resources>

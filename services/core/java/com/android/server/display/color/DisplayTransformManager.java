@@ -52,6 +52,10 @@ public class DisplayTransformManager {
      */
     public static final int LEVEL_COLOR_MATRIX_DISPLAY_WHITE_BALANCE = 125;
     /**
+     * Color transform level used by Aurora Display Optics for refresh-rate & brightness calibration.
+     */
+    public static final int LEVEL_COLOR_MATRIX_AURORA_COLOR_CALIBRATION = 135;
+    /**
      * Color transform level used to adjust the color saturation of the display.
      */
     public static final int LEVEL_COLOR_MATRIX_SATURATION = 150;
@@ -60,9 +64,17 @@ public class DisplayTransformManager {
      */
     public static final int LEVEL_COLOR_MATRIX_GRAYSCALE = 200;
     /**
+     * Color transform level used by Aurora Display Optics for System CTM Pseudo-DC dimming.
+     */
+    public static final int LEVEL_COLOR_MATRIX_AURORA_DC_DIMMING = 240;
+    /**
      * Color transform level used by A11y services to reduce bright colors.
      */
     public static final int LEVEL_COLOR_MATRIX_REDUCE_BRIGHT_COLORS = 250;
+    /**
+     * Color transform level used by Aurora Display Optics for Ultra Dim mode.
+     */
+    public static final int LEVEL_COLOR_MATRIX_AURORA_EXTRA_DIM = 255;
     /**
      * Color transform level used by A11y services to invert the display colors.
      */

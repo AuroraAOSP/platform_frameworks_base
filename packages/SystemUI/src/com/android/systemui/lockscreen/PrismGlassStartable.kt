@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.android.systemui.lockscreen
+
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.UserHandle
+import android.provider.Settings
+import android.util.Log
+import com.android.systemui.CoreStartable
+import com.android.systemui.broadcast.BroadcastDispatcher
+import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.prism.PrismClockReturnFlight
+import com.android.systemui.prism.PrismFluidClockConfig
+import com.android.systemui.prism.PrismGlassConfig
+import com.android.systemui.prism.PrismGlassSupport
+import java.io.File
+import javax.inject.Inject
+import org.json.JSONObject
+
+/**
+ * Hot-reloads the Prism liquid-glass optics and ColorOS-style fluid clock parameters when
+ * `THEME_CHANGED` is broadcast, and records the Launcher home-clock rectangle published through
+ * `CLOCK_SNAPSHOT` so the screen-off fly-back animation knows where the clock was last visible.
+ */
+@SysUISingleton
+class PrismGlassStartable @Inject constructor(
+    private val context: Context,
+    private val broadcastDispatcher: BroadcastDispatcher,
+) : CoreStartable {
+    private val controlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_SET_PRISM_GLASS -> {
+                    val json = intent.getStringExtra(EXTRA_GLASS_JSON) ?: return
+                    writeGlassJson(json)
+                }
+                ACTION_SET_CLOCK_GLASS -> {
+                    val enabled = intent.getBooleanExtra(EXTRA_ENABLED, true)
+                    Settings.Secure.putIntForUser(
+                        context?.contentResolver ?: return,
+                        "lock_screen_clock_liquid_glass",
+                        if (enabled) 1 else 0,
+                        UserHandle.USER_CURRENT,
+                    )
+                    PrismGlassSupport.refreshClockGlass()
+                }
+            }
+        }
+    }
+
+    private fun writeGlassJson(raw: String) {
+        runCatching {
+            // Validate before touching the on-disk config.
+            JSONObject(raw)
+            val file = File("/data/system/prism/active/glass.json")
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, ".glass.json.tmp")
+            tmp.writeText(raw)
+            tmp.setReadable(true, false)
+            if (!tmp.renameTo(file)) {
+                file.writeText(raw)
+                tmp.delete()
+            }
+            PrismGlassConfig.reload()
+            PrismFluidClockConfig.reload()
+            Log.i(TAG, "glass config updated via control broadcast")
+        }.onFailure { Log.w(TAG, "failed to write glass config", it) }
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_CLOCK_SNAPSHOT -> PrismClockReturnFlight.recordSnapshot(
+                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_LEFT, 0),
+                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_TOP, 0),
+                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_RIGHT, 0),
+                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_BOTTOM, 0),
+                )
+                else -> {
+                    PrismGlassConfig.reload()
+                    PrismFluidClockConfig.reload()
+                }
+            }
+        }
+    }
+
+    override fun start() {
+        PrismGlassConfig.appContext = context
+        broadcastDispatcher.registerReceiver(
+            receiver,
+            IntentFilter(ACTION_THEME_CHANGED).apply { addAction(ACTION_CLOCK_SNAPSHOT) },
+        )
+        context.registerReceiver(
+            controlReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_SET_PRISM_GLASS)
+                addAction(ACTION_SET_CLOCK_GLASS)
+            },
+            Manifest.permission.WRITE_SECURE_SETTINGS,
+            null,
+            Context.RECEIVER_EXPORTED,
+        )
+    }
+
+    companion object {
+        private const val TAG = "PrismGlassStartable"
+        private const val ACTION_THEME_CHANGED = "org.prismengine.action.THEME_CHANGED"
+        private const val ACTION_CLOCK_SNAPSHOT = PrismClockReturnFlight.ACTION_CLOCK_SNAPSHOT
+        private const val ACTION_SET_PRISM_GLASS = "org.auroraaosp.action.SET_PRISM_GLASS"
+        private const val ACTION_SET_CLOCK_GLASS = "org.auroraaosp.action.SET_CLOCK_GLASS"
+        private const val EXTRA_GLASS_JSON = "json"
+        private const val EXTRA_ENABLED = "enabled"
+    }
+}

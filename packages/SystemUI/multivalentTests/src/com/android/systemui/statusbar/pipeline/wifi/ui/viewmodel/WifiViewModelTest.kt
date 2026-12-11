@@ -46,6 +46,7 @@ import com.android.systemui.statusbar.systemstatusicons.flags.DisableSystemStatu
 import com.android.systemui.statusbar.systemstatusicons.flags.EnableSystemStatusIconsInCompose
 import com.android.systemui.testKosmos
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
@@ -69,16 +70,39 @@ class WifiViewModelTest : SysuiTestCase() {
     private lateinit var interactor: WifiInteractor
     private lateinit var airplaneModeViewModel: AirplaneModeViewModel
     private val testScope = kosmos.testScope
+    private val activityHidden = MutableStateFlow(false)
 
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        whenever(connectivityConstants.networkActivityHidden).thenReturn(activityHidden)
         connectivityRepository = kosmos.connectivityRepository.fake
         wifiRepository = kosmos.wifiRepository.fake
         wifiRepository.setIsWifiEnabled(true)
         interactor = kosmos.wifiInteractor
         airplaneModeViewModel = kosmos.airplaneModeViewModel
         createAndSetViewModel()
+    }
+
+    @Test
+    fun activityHidden_togglesWithoutRestart_andRestoresTraffic() = testScope.runTest {
+        whenever(connectivityConstants.shouldShowActivityConfig).thenReturn(true)
+        createAndSetViewModel()
+        wifiRepository.setWifiNetwork(ACTIVE_VALID_WIFI_NETWORK)
+        val incoming by collectLastValue(underTest.isActivityInViewVisible)
+        val outgoing by collectLastValue(underTest.isActivityOutViewVisible)
+        val container by collectLastValue(underTest.isActivityContainerVisible)
+        wifiRepository.setWifiActivity(DataActivityModel(hasActivityIn = true, hasActivityOut = true))
+        assertThat(incoming).isTrue()
+        assertThat(outgoing).isTrue()
+        activityHidden.value = true
+        assertThat(incoming).isFalse()
+        assertThat(outgoing).isFalse()
+        assertThat(container).isFalse()
+        activityHidden.value = false
+        assertThat(incoming).isTrue()
+        assertThat(outgoing).isTrue()
+        assertThat(container).isTrue()
     }
 
     // See [WifiViewModelIconParameterizedTest] for additional view model tests.

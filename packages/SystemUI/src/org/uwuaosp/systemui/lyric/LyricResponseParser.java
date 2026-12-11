@@ -267,7 +267,7 @@ final class LyricResponseParser {
         connection.setReadTimeout(READ_TIMEOUT_MS);
         connection.setRequestMethod("GET");
         connection.setRequestProperty("Accept", "application/json");
-        connection.setRequestProperty("User-Agent", "uwuAOSP-SystemUI-Lyric/1.0");
+        connection.setRequestProperty("User-Agent", "AuroraAOSP-SystemUI-Lyric/1.0");
         try {
             int status = connection.getResponseCode();
             if (status < HttpURLConnection.HTTP_OK || status >= HttpURLConnection.HTTP_MULT_CHOICE) {

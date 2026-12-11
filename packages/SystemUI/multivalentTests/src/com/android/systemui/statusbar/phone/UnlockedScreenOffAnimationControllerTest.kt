@@ -99,6 +99,8 @@ class UnlockedScreenOffAnimationControllerTest : SysuiTestCase() {
                 { shadeLockscreenInteractor },
                 { displayStateInteractor },
                 handler,
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+                com.android.systemui.wallpapers.data.repository.FakeWallpaperRepository(),
             )
         controller.initialize(centralSurfaces, shadeViewController, lightRevealScrim)
     }

@@ -407,11 +407,13 @@ filegroup {
 //Create a library to expose SystemUI's resources to other modules.
 android_library {
     name: "SystemUI-res",
+    asset_dirs: ["assets"],
     use_resource_processor: true,
     enable_ksp: true,
     resource_dirs: [
         "res-product",
         "res-keyguard",
+        "res-keyguard-clock",
         "res",
     ],
     static_libs: [
@@ -1116,6 +1118,7 @@ android_app {
     },
     required: [
         "privapp_whitelist_com.android.systemui",
+        "AuroraAliveXiaomi",
     ],
 }
 

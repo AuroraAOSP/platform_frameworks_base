@@ -17,6 +17,7 @@ import com.android.internal.jank.InteractionJankMonitor.CUJ_KEYGUARD_AOD_ENTER_A
 import com.android.server.power.feature.flags.Flags as powerManagerFlags
 import com.android.systemui.DejankUtils
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.display.domain.interactor.DisplayStateInteractor
 import com.android.systemui.keyguard.WakefulnessLifecycle
@@ -29,7 +30,11 @@ import com.android.systemui.statusbar.NotificationShadeWindowController
 import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.statusbar.StatusBarStateControllerImpl
 import com.android.systemui.util.settings.GlobalSettings
+import com.android.systemui.wallpapers.data.repository.WallpaperRepository
 import dagger.Lazy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 /**
@@ -64,6 +69,8 @@ constructor(
     private val shadeLockscreenInteractorLazy: Lazy<ShadeLockscreenInteractor>,
     private val displayStateInteractorLazy: Lazy<DisplayStateInteractor>,
     @Main private val handler: Handler,
+    @Application applicationScope: CoroutineScope,
+    wallpaperRepository: WallpaperRepository,
 ) : WakefulnessLifecycle.Observer, ScreenOffAnimation {
     private lateinit var centralSurfaces: CentralSurfaces
     /**
@@ -79,6 +86,11 @@ constructor(
     private var animatorDurationScale = 1f
     private var shouldAnimateInKeyguard = false
     private var lightRevealAnimationPlaying = false
+    private var showKeyguardImmediately = false
+    private val aliveHandlesAod =
+        wallpaperRepository.aliveHandlesAodTransition.stateIn(
+            applicationScope, SharingStarted.Eagerly, false
+        )
 
     /**
      * The result of our decision whether to play the screen off animation in
@@ -151,13 +163,16 @@ constructor(
             fixScale(globalSettings.getFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f))
     }
 
-    override fun shouldDelayKeyguardShow(): Boolean = shouldPlayAnimation()
+    override fun shouldDelayKeyguardShow(): Boolean =
+        !showKeyguardImmediately && shouldPlayAnimation()
 
-    override fun isKeyguardShowDelayed(): Boolean = isAnimationPlaying()
+    override fun isKeyguardShowDelayed(): Boolean =
+        !showKeyguardImmediately && isAnimationPlaying()
 
     override fun onStartedWakingUp() {
         // Waking up, so reset this flag.
         decidedToAnimateGoingToSleep = null
+        showKeyguardImmediately = false
 
         shouldAnimateInKeyguard = false
         DejankUtils.removeCallbacks(startLightRevealCallback)
@@ -185,6 +200,11 @@ constructor(
             decidedToAnimateGoingToSleep = true
 
             shouldAnimateInKeyguard = !dozeParameters.get().isMinModeActive()
+            // The regular unlocked animation covers the foreground window with an opaque scrim
+            // while keyguard is delayed. Alive keeps that scrim transparent, so let WM hide
+            // both the home screen and any foreground app immediately so only the Alive
+            // screen-off wallpaper animation is shown.
+            showKeyguardImmediately = shouldAnimateInKeyguard && aliveHandlesAod.value
             if (shouldAnimateInKeyguard) {
                 lightRevealAnimator.setDuration(LIGHT_REVEAL_ANIMATION_DURATION)
             } else {
@@ -197,7 +217,9 @@ constructor(
             // already busy making changes to PowerManager and DisplayManager. This increases our
             // chance of missing the first frame, so to mitigate this we should start the animation
             // on the next frame.
-            DejankUtils.postAfterTraversal(startLightRevealCallback)
+            if (!showKeyguardImmediately) {
+                DejankUtils.postAfterTraversal(startLightRevealCallback)
+            }
             handler.postDelayed(
                 {
                     // Only run this callback if the device is sleeping (not interactive). This
@@ -212,7 +234,8 @@ constructor(
                         shadeLockscreenInteractorLazy.get().showAodUi()
                     }
                 },
-                (ANIMATE_IN_KEYGUARD_DELAY * animatorDurationScale).toLong(),
+                if (showKeyguardImmediately) 0L
+                else (ANIMATE_IN_KEYGUARD_DELAY * animatorDurationScale).toLong(),
             )
 
             return true

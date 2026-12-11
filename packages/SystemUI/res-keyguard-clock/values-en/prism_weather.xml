@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="weather_image_max_size">24dp</dimen>
+    <string name="weather_condition_clear">Clear</string>
+    <string name="weather_condition_clouds">Cloudy</string>
+    <string name="weather_condition_rain">Rain</string>
+    <string name="weather_condition_snow">Snow</string>
+    <string name="weather_condition_storm">Storm</string>
+    <string name="weather_condition_wind">Windy</string>
+    <string name="weather_condition_mist">Mist</string>
+</resources>

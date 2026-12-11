@@ -52,6 +52,8 @@ import com.android.systemui.keyguard.ui.viewmodel.ViewStateAccessor
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementContext
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementKeys
+import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.scene.shared.model.Scenes
 import kotlin.math.min
 import kotlinx.coroutines.flow.first
 import platform.test.motion.compose.values.MotionTestValueKey
@@ -70,6 +72,7 @@ class LockscreenContent(
     private val lockscreenElements: LockscreenElements,
     private val clockInteractor: KeyguardClockInteractor,
     private val interactionJankMonitor: InteractionJankMonitor,
+    private val clockFace: LockscreenClockFace? = null,
 ) {
     @Composable
     fun ContentScope.Content(modifier: Modifier = Modifier) {
@@ -158,7 +161,11 @@ class LockscreenContent(
                 LockscreenElementKeys.Root,
                 modifier
                     .sysuiResTag("keyguard_root_view")
-                    .graphicsLayer { alpha = min(viewModel.alpha, contentAlphaAnimatable.value) }
+                    .graphicsLayer {
+                        val rootAlpha = min(viewModel.alpha, contentAlphaAnimatable.value)
+                        alpha = rootAlpha
+                        com.android.systemui.prism.PrismGlassSupport.setLockscreenAlpha(rootAlpha)
+                    }
                     .motionTestValues {
                         LockscreenElementKeys.Root.currentAlpha()?.let { alpha ->
                             alpha exportAs LockscreenContentMotionTestKeys.Alpha
@@ -166,6 +173,33 @@ class LockscreenContent(
                     }
                     .focusable(),
                 LockscreenElementContext(nonAuthUI = Modifier.nonAuthUI(viewModel)),
+            )
+        }
+        if (clockFace?.isEnabled == true) {
+            val toGone = {
+                ((layoutState.currentTransition as? TransitionState.Transition.ChangeScene)
+                        ?.takeIf { it.fromContent == contentKey && it.toContent == Scenes.Gone }
+                        ?.progress ?: 0f)
+                    .coerceIn(0f, 1f)
+            }
+            val covered = {
+                val transition = layoutState.currentTransition as? TransitionState.Transition.OverlayTransition
+                when {
+                    transition != null ->
+                        when (transition) {
+                            is TransitionState.Transition.ShowOrHideOverlay ->
+                                if (transition.isEffectivelyShown) transition.progress
+                                else 1f - transition.progress
+                            is TransitionState.Transition.ReplaceOverlay -> 1f
+                        }
+                    else -> if (layoutState.currentOverlays.isNotEmpty()) 1f else 0f
+                }.coerceIn(0f, 1f)
+            }
+            clockFace.Overlay(
+                alpha = {
+                    min(viewModel.alpha, contentAlphaAnimatable.value) * (1f - covered())
+                },
+                unlocking = toGone,
             )
         }
         LockscreenFrontScrim(lockscreenFrontScrimViewModel)

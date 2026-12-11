@@ -45,6 +45,8 @@ import com.android.systemui.scene.ui.composable.transitions.lockscreenToBouncerT
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToCommunalSystemTransition
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToCommunalUserTransition
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToDreamTransition
+import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.scene.ui.composable.transitions.lockscreenToGoneCosTransition
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToGoneTransition
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToGoneWithAnimationOverLockscreenTransition
 import com.android.systemui.scene.ui.composable.transitions.lockscreenToNotificationsShadeTransition
@@ -78,7 +80,9 @@ import com.android.systemui.shade.ui.composable.Shade
  *
  * Please keep the list sorted alphabetically.
  */
-class SceneContainerTransitions : SceneContainerTransitionsBuilder {
+class SceneContainerTransitions(
+    private val clockFace: LockscreenClockFace? = null,
+) : SceneContainerTransitionsBuilder {
     override fun build(
         shadeExpansionMotion: VerticalExpandContainerSpec,
         revealHaptics: ContainerRevealHaptics,
@@ -228,7 +232,13 @@ class SceneContainerTransitions : SceneContainerTransitionsBuilder {
             ) {
                 lockscreenToQuickSettingsSceneTransition()
             }
-            from(Scenes.Lockscreen, to = Scenes.Gone) { lockscreenToGoneTransition() }
+            from(Scenes.Lockscreen, to = Scenes.Gone) {
+                if (clockFace?.cosUnlock == true) {
+                    lockscreenToGoneCosTransition(clockFace.fadeEnd)
+                } else {
+                    lockscreenToGoneTransition()
+                }
+            }
             from(
                 Scenes.Lockscreen,
                 to = Scenes.Gone,

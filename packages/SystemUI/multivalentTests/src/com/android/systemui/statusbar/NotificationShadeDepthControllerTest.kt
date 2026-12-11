@@ -167,6 +167,7 @@ class NotificationShadeDepthControllerTest : SysuiTestCase() {
                 applicationScope,
                 desktopModeRepository,
                 dumpManager,
+                com.android.systemui.shared.settings.data.repository.FakeSecureSettingsRepository(),
             )
         notificationShadeDepthController.shadeAnimation = shadeAnimation
         notificationShadeDepthController.brightnessMirrorSpring = brightnessSpring

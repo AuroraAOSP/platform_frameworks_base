@@ -8077,4 +8077,23 @@
 
     <!-- Whether to explicitly disable the Video capability over IWLAN when Wi-Fi Calling is turned off. -->
     <bool name="config_disable_video_capability_when_wfc_off">false</bool>
+
+    <!-- Aurora Thermal Runaway Guard default thresholds (temperatures in decidegrees Celsius). -->
+    <integer name="config_auroraThermalGuardSampleIntervalSec">15</integer>
+    <integer name="config_auroraThermalGuardNotifyEscalationSec">60</integer>
+    <integer name="config_auroraThermalGuardCountdownSec">60</integer>
+    <integer name="config_auroraThermalGuardActiveUserWindowSec">30</integer>
+    <integer name="config_auroraThermalGuardMinFloorDeciC">380</integer>
+    <integer name="config_auroraThermalGuardRise60sDeciC">25</integer>
+    <integer name="config_auroraThermalGuardRise180sDeciC">45</integer>
+    <integer name="config_auroraThermalGuardBatHighFloorDeciC">420</integer>
+    <integer name="config_auroraThermalGuardBatHighRise180sDeciC">25</integer>
+    <integer name="config_auroraThermalGuardChargeGraceSec">180</integer>
+    <integer name="config_auroraThermalGuardChargeGraceCeilingDeciC">420</integer>
+    <integer name="config_auroraThermalGuardChargeFloorDeciC">430</integer>
+    <integer name="config_auroraThermalGuardChargeRise180sDeciC">20</integer>
+    <integer name="config_auroraThermalGuardChargeAbsHighDeciC">450</integer>
+    <integer name="config_auroraThermalGuardChargeAbsRise120sDeciC">8</integer>
+    <integer name="config_auroraThermalGuardUsbHighDeciC">480</integer>
+    <integer name="config_auroraThermalGuardUsbRise120sDeciC">30</integer>
 </resources>

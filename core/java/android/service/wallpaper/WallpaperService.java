@@ -1805,6 +1805,15 @@ public abstract class WallpaperService extends Service {
             }
         }
 
+        /**
+         * Whether this engine renders its own ambient (always-on) content even though its
+         * {@link WallpaperInfo} does not declare ambient support, e.g. the built-in image wallpaper.
+         * @hide
+         */
+        protected boolean supportsAmbientVisibility() {
+            return false;
+        }
+
         void reportVisibility() {
             if (mScreenshotSurfaceControl != null && mVisible) {
                 if (DEBUG) Log.v(TAG, "Frozen so don't report visibility change");
@@ -1818,6 +1827,7 @@ public abstract class WallpaperService extends Service {
                         mIWallpaperEngine.mInfo == null
                                 ? false
                                 : mIWallpaperEngine.mInfo.supportsAmbientMode();
+                supportsAmbientMode |= supportsAmbientVisibility();
                 // Report visibility only if display is fully on or wallpaper supports ambient mode.
                 final boolean visible = mVisible && (displayFullyOn || supportsAmbientMode);
                 if (DEBUG) {

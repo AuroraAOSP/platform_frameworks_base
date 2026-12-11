@@ -184,6 +184,7 @@ public class PowerNotificationWarnings implements PowerUI.WarningsUI {
     private final UserTracker mUserTracker;
     private final Lazy<BatteryController> mBatteryControllerLazy;
     private final DialogTransitionAnimator mDialogTransitionAnimator;
+    private final ThermalRunawayGuardUI mThermalRunawayGuardUI;
 
     /**
      */
@@ -211,6 +212,9 @@ public class PowerNotificationWarnings implements PowerUI.WarningsUI {
         mUserTracker = userTracker;
         mUseExtraSaverConfirmation =
                 mContext.getResources().getBoolean(R.bool.config_extra_battery_saver_confirmation);
+        mThermalRunawayGuardUI = new ThermalRunawayGuardUI(
+                mContext, mHandler, mNoMan, mPowerMan, mSystemUIDialogFactory);
+        mThermalRunawayGuardUI.start();
     }
 
     @Override

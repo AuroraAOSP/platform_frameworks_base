@@ -342,7 +342,7 @@ public final class WallpaperInfo implements Parcelable {
      */
     @SystemApi
     public boolean supportsAmbientMode() {
-        return mSupportsAmbientMode;
+        return mSupportsAmbientMode || "org.aliveclean".equals(getPackageName());
     }
 
     /**

@@ -83,6 +83,8 @@ class LocationBasedMobileIconViewModelTest : SysuiTestCase() {
     @Before
     fun setUp() {
         MockitoAnnotations.initMocks(this)
+        org.mockito.Mockito.`when`(constants.networkActivityHidden)
+            .thenReturn(kotlinx.coroutines.flow.flowOf(false))
 
         repository =
             FakeMobileConnectionRepository(SUB_1_ID, tableLogBuffer).apply {

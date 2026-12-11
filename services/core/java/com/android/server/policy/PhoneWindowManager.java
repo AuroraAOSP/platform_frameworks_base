@@ -573,6 +573,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private Supplier<GlobalActions> mGlobalActionsFactory;
     private GlobalActions mGlobalActions;
     private Handler mHandler;
+    private AuroraKeyMapper mAuroraKeyMapper;
 
     // FIXME This state is shared between the input reader and handler thread.
     // Technically it's broken and buggy but it has been like this for many years
@@ -907,11 +908,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     mSingleKeyGestureDetector.notifyUnhandledKey(keyCode, downTime);
                     break;
                 case MSG_DISPATCH_VOLKEY_WITH_WAKE_LOCK:
+                    if (msg.arg1 != ActivityManager.getCurrentUser() || !mVolBtnMusicControls
+                            || !isMusicActive()) {
+                        break;
+                    }
                     KeyEvent volEvent = (KeyEvent) msg.obj;
                     mVolBtnLongPress = true;
                     dispatchMediaKeyWithWakeLockToAudioService(volEvent);
                     dispatchMediaKeyWithWakeLockToAudioService(
                             KeyEvent.changeAction(volEvent, KeyEvent.ACTION_UP));
+                    playAuroraVolumeKeyFeedback();
                     break;
             }
         }
@@ -2512,6 +2518,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         mHandler = new PolicyHandler(injector.getLooper());
+        mAuroraKeyMapper = new AuroraKeyMapper(mContext, mHandler);
         mScreenshotHelper = new ScreenshotHelper(mContext);
         mSwipeToScreenshot = new SwipeToScreenshotListener(mContext, () -> takeScreenshot(
                 SCREENSHOT_KEY_OTHER));
@@ -4750,6 +4757,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         final int displayId = event.getDisplayId();
         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
 
+        // Aurora: system-level key remap (short/long/double), also active while screen off.
+        if (!isInjected && mAuroraKeyMapper != null
+                && mAuroraKeyMapper.handleKey(event, interactive)) {
+            return 0;
+        }
+
         if (DEBUG_INPUT) {
             // If screen is off then we treat the case where the keyguard is open but hidden
             // the same as if it were open and in front.
@@ -4950,15 +4963,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                         if (mVolBtnMusicControls && (keyCode != KeyEvent.KEYCODE_VOLUME_MUTE)) {
                             // Detect long key presses.
                             if (down) {
-                                mVolBtnLongPress = false;
-                                int newKeyCode = event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP ?
-                                        KeyEvent.KEYCODE_MEDIA_NEXT
-                                        : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
-                                scheduleLongPressKeyEvent(event, newKeyCode);
+                                if (event.getRepeatCount() == 0) {
+                                    mVolBtnLongPress = false;
+                                    int newKeyCode = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                                            ? KeyEvent.KEYCODE_MEDIA_NEXT
+                                            : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                                    scheduleLongPressKeyEvent(event,
+                                            auroraVolumeKeyAction(keyCode, newKeyCode));
+                                }
                                 // Consume key down events of all presses.
                                 break;
                             } else {
                                 mHandler.removeMessages(MSG_DISPATCH_VOLKEY_WITH_WAKE_LOCK);
+                                if (canceled) {
+                                    break;
+                                }
                                 // Consume key up events of long presses only.
                                 if (mVolBtnLongPress) {
                                     break;
@@ -5376,10 +5395,40 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
     }
 
+    private int auroraVolumeKeyAction(int keyCode, int defaultAction) {
+        final String setting = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                ? "aurora_volume_up_hold" : "aurora_volume_down_hold";
+        return switch (Settings.System.getIntForUser(mContext.getContentResolver(), setting,
+                0, UserHandle.USER_CURRENT)) {
+            case 1 -> KeyEvent.KEYCODE_MEDIA_NEXT;
+            case 2 -> KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            case 3 -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            default -> defaultAction;
+        };
+    }
+
+    private void playAuroraVolumeKeyFeedback() {
+        final ContentResolver resolver = mContext.getContentResolver();
+        if (Settings.System.getIntForUser(resolver, "aurora_volume_hold_haptic",
+                0, UserHandle.USER_CURRENT) == 1) {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, "Volume key long press");
+        }
+        if (Settings.System.getIntForUser(resolver, "aurora_volume_hold_sound",
+                0, UserHandle.USER_CURRENT) == 1) {
+            final AudioManager audio = mContext.getSystemService(AudioManager.class);
+            if (audio != null && audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
+                    && Settings.Global.getInt(resolver, Settings.Global.ZEN_MODE, 0)
+                            == Settings.Global.ZEN_MODE_OFF) {
+                audio.playSoundEffect(AudioManager.FX_KEY_CLICK);
+            }
+        }
+    }
+
     private void scheduleLongPressKeyEvent(KeyEvent origEvent, int keyCode) {
         KeyEvent event = new KeyEvent(origEvent.getDownTime(), origEvent.getEventTime(),
                 origEvent.getAction(), keyCode, 0);
         Message msg = mHandler.obtainMessage(MSG_DISPATCH_VOLKEY_WITH_WAKE_LOCK, event);
+        msg.arg1 = ActivityManager.getCurrentUser();
         msg.setAsynchronous(true);
         mHandler.sendMessageDelayed(msg, ViewConfiguration.getLongPressTimeout());
     }
@@ -5617,6 +5666,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_USER_SWITCHED.equals(intent.getAction())) {
+                mHandler.removeMessages(MSG_DISPATCH_VOLKEY_WITH_WAKE_LOCK);
+                mVolBtnLongPress = false;
                 // tickle the settings observer: this first ensures that we're
                 // observing the relevant settings for the newly-active user,
                 // and then updates our own bookkeeping based on the now-

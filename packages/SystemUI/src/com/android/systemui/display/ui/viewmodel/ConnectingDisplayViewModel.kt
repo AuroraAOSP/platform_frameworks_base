@@ -249,7 +249,8 @@ constructor(
                     isDesktopModeSupported = desktopState.canEnterDesktopMode,
                 )
             }
-            externalDesktopEnabled -> {
+            externalDesktopEnabled && desktopState.canEnterDesktopMode &&
+                pendingDisplay.connectionType != MIRROR -> {
                 pendingDisplay.enableForExternalDesktopProjection()
                 handleA11y(isConnected = true)
             }
@@ -279,6 +280,8 @@ constructor(
         withContext(bgDispatcher) { applyConnectionChoice(enableMirroring = false) }
 
     private suspend fun PendingDisplay.enableForExternalDesktopProjection() {
+        // uwu's desktop projection extends the desktop onto the connected display.
+        // Mirroring disables task hosting on displays that support switching their content mode.
         withContext(bgDispatcher) {
             val saved = secureSettings.getInt(
                 Settings.Secure.UWU_EXTERNAL_DESKTOP_MIRROR_PREVIOUS,
@@ -295,8 +298,9 @@ constructor(
                 saved
             }
         }
-        if (!setDisplayMirrorSetting(enable = true)) {
+        if (!setDisplayMirrorSetting(enable = false)) {
             ignore()
+            restoreExternalDesktopProjection()
             return
         }
         enable()
@@ -353,7 +357,7 @@ constructor(
             )
             if (previous == -1) return@launch
             val current = secureSettings.getInt(MIRROR_BUILT_IN_DISPLAY, 0)
-            if (current == 1) {
+            if (current == 0) {
                 secureSettings.putInt(MIRROR_BUILT_IN_DISPLAY, previous)
             }
             secureSettings.putInt(Settings.Secure.UWU_EXTERNAL_DESKTOP_MIRROR_PREVIOUS, -1)
