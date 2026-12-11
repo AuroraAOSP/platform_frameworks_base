@@ -740,24 +740,26 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             new android.util.SparseArray<>();
 
     private void setColorMatrix(int level, @Nullable float[] matrix) {
+        final DisplayTransformManager dtm = LocalServices.getService(DisplayTransformManager.class);
+        if (dtm == null) {
+            return;
+        }
         synchronized (mAppliedColorMatrices) {
             final int idx = mAppliedColorMatrices.indexOfKey(level);
             if (matrix == null) {
                 if (idx < 0 || mAppliedColorMatrices.valueAt(idx) == null) {
                     return;
                 }
+                dtm.setColorMatrix(level, null);
                 mAppliedColorMatrices.put(level, null);
             } else {
                 final float[] prev = idx >= 0 ? mAppliedColorMatrices.valueAt(idx) : null;
                 if (prev != null && java.util.Arrays.equals(prev, matrix)) {
                     return;
                 }
+                dtm.setColorMatrix(level, matrix);
                 mAppliedColorMatrices.put(level, java.util.Arrays.copyOf(matrix, matrix.length));
             }
-        }
-        final DisplayTransformManager dtm = LocalServices.getService(DisplayTransformManager.class);
-        if (dtm != null) {
-            dtm.setColorMatrix(level, matrix);
         }
     }
 
