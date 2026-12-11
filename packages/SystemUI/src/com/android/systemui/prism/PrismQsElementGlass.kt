@@ -565,11 +565,6 @@ internal fun Modifier.prismSurfaceGlass(
         } else {
             0f
         }
-        android.util.Log.i(
-            "PrismSurfaceGlass",
-            "size=${w.toInt()}x${h.toInt()} visible=$glassVisible alpha=${alphaProvider()} " +
-                "eff=${effectiveViewAlpha(hostView)} live=$liveAlpha host=${hostView.javaClass.simpleName}",
-        )
         if (liveAlpha > 0.02f && w > 4f && h > 4f) {
             val bd = drawableHolder.getOrCreate()
             if (bd != null) {
@@ -616,6 +611,12 @@ object PrismNotificationGlass {
         style = android.graphics.Paint.Style.STROKE
         blendMode = android.graphics.BlendMode.PLUS
     }
+    private var cachedBorderShader: RuntimeShader? = null
+
+    private fun obtainBorderShader(): RuntimeShader? =
+        cachedBorderShader ?: runCatching {
+            RuntimeShader(KYANT_HIGHLIGHT_BORDER_SHADER).also { cachedBorderShader = it }
+        }.getOrNull()
 
     @JvmStatic
     fun isEnabled(): Boolean = PrismGlassConfig.qsEnabled()
@@ -643,7 +644,7 @@ object PrismNotificationGlass {
         val strength = if (params.isHyperLight) params.directionalLight else params.edgeHighlight
         if (strength > 0.01f && w > 2f && h > 2f) {
             runCatching {
-                val sh = RuntimeShader(KYANT_HIGHLIGHT_BORDER_SHADER)
+                val sh = obtainBorderShader() ?: return@runCatching
                 sh.setFloatUniform("size", w, h)
                 sh.setFloatUniform("radius", rPx)
                 sh.setFloatUniform("angle", Math.toRadians(params.lightAngleDeg.toDouble()).toFloat())
