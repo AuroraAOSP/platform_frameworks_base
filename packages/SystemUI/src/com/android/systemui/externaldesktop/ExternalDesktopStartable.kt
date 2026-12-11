@@ -72,6 +72,7 @@ constructor(
             }
 
             override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) return
                 val wasExternal = externalDisplayIds.contains(displayId)
                 val display = displayManager.getDisplay(displayId)
                 val isExternal = isExternalDesktopDisplay(display)
@@ -169,8 +170,15 @@ constructor(
                 setPadding((32 * density).toInt(), 0, (32 * density).toInt(), 0)
                 setBackgroundColor(Color.BLACK)
                 isClickable = true
-                setOnTouchListener { _, _ ->
-                    focusExternalDisplay()
+                var lastFocusRequestMs = 0L
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastFocusRequestMs >= 300L) {
+                            lastFocusRequestMs = now
+                            focusExternalDisplay()
+                        }
+                    }
                     true
                 }
                 systemUiVisibility =

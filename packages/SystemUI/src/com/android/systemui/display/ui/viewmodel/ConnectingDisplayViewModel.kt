@@ -249,8 +249,7 @@ constructor(
                     isDesktopModeSupported = desktopState.canEnterDesktopMode,
                 )
             }
-            externalDesktopEnabled && desktopState.canEnterDesktopMode &&
-                pendingDisplay.connectionType != MIRROR -> {
+            externalDesktopEnabled && desktopState.canEnterDesktopMode -> {
                 pendingDisplay.enableForExternalDesktopProjection()
                 handleA11y(isConnected = true)
             }
