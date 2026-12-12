@@ -163,11 +163,17 @@ public class PropImitationHooks {
             dlog("Setting stock fingerprint for: " + packageName);
             setPropValue("FINGERPRINT", sStockFp);
         } else if (sIsPhotos) {
-            dlog("Spoofing Pixel 1 for Google Photos");
-            sPixelOneProps.forEach((PropImitationHooks::setPropValue));
+            if (AuroraAppSpoofHelper.isPhotosSpoofEnabled(context)) {
+                dlog("Spoofing Pixel 1 for Google Photos");
+                sPixelOneProps.forEach((PropImitationHooks::setPropValue));
+            }
         } else if (!sNetflixModel.isEmpty() && packageName.equals(PACKAGE_NETFLIX)) {
-            dlog("Setting model to " + sNetflixModel + " for Netflix");
-            setPropValue("MODEL", sNetflixModel);
+            if (AuroraAppSpoofHelper.isNetflixSpoofEnabled(context)) {
+                dlog("Setting model to " + sNetflixModel + " for Netflix");
+                setPropValue("MODEL", sNetflixModel);
+            }
+        } else {
+            AuroraAppSpoofHelper.applyForPackage(context, packageName);
         }
     }
 

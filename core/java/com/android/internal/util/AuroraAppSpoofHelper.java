@@ -57,6 +57,30 @@ public final class AuroraAppSpoofHelper {
 
     private AuroraAppSpoofHelper() {}
 
+    public static boolean isPhotosSpoofEnabled(Context context) {
+        return readBooleanFlag(context, "photos_spoof", true);
+    }
+
+    public static boolean isNetflixSpoofEnabled(Context context) {
+        return readBooleanFlag(context, "netflix_spoof", true);
+    }
+
+    private static boolean readBooleanFlag(Context context, String key, boolean defaultValue) {
+        if (context == null) {
+            return defaultValue;
+        }
+        try {
+            String raw = Settings.Secure.getString(context.getContentResolver(), SETTING_KEY);
+            if (TextUtils.isEmpty(raw)) {
+                return defaultValue;
+            }
+            JSONObject root = new JSONObject(raw);
+            return root.optBoolean(key, defaultValue);
+        } catch (Throwable t) {
+            return defaultValue;
+        }
+    }
+
     public static boolean applyForPackage(Context context, String packageName) {
         if (context == null || TextUtils.isEmpty(packageName)) {
             return false;
