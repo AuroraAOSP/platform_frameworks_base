@@ -7,7 +7,10 @@
 package com.android.systemui.keyguard.ui.composable.clock
 
 import android.app.WallpaperManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -33,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -176,11 +180,31 @@ constructor(
                 PrismGlassSupport.releaseFluidClockGlyphs()
             }
         }
+        var clockTick by remember { mutableIntStateOf(0) }
+        DisposableEffect(context) {
+            val receiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        clockTick++
+                    }
+                }
+            val filter =
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_TIME_TICK)
+                    addAction(Intent.ACTION_TIME_CHANGED)
+                    addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                    addAction(Intent.ACTION_LOCALE_CHANGED)
+                }
+            runCatching {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            }
+            onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        }
         val now by
-            produceState(System.currentTimeMillis()) {
+            produceState(System.currentTimeMillis(), clockTick) {
                 while (true) {
                     value = System.currentTimeMillis()
-                    delay(60_000 - value % 60_000)
+                    delay((60_000L - value % 60_000L).coerceAtLeast(1000L))
                 }
             }
         val tint = remember { wallpaperTint(context) }
@@ -194,11 +218,13 @@ constructor(
                 }
             }
         }
-        val time = remember(now) {
-            DateFormat.format(if (DateFormat.is24HourFormat(context)) "HH:mm" else "hh:mm", now)
-                .toString()
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val time = remember(now, is24Hour, clockTick) {
+            DateFormat.format(if (is24Hour) "HH:mm" else "hh:mm", now).toString()
         }
-        val date = remember(now) { SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date(now)) }
+        val date = remember(now, clockTick) {
+            SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date(now))
+        }
         val digitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
         val maskPaint = remember {
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
