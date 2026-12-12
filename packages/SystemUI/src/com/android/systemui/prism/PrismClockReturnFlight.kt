@@ -11,19 +11,15 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 
 /**
- * Reverse ("fly back") clock animation for screen-off.
+ * Reverse ("fly back") clock animation for screen-off / lock entry.
  *
- * When the device goes to sleep the Launcher / status-bar clock is already gone, so the flight has
- * to run on the AOD clock: on doze entry the lock-screen clock starts at the position the clock
- * occupied right before screen-off and slides back to its own lock-screen position.
+ * Works for BOTH:
+ * - View-based clocks (`ClockStyle`, AOSP clock) via [start].
+ * - Compose-based default `CosFluidClockFace` via [consumeSnapshotRect].
  *
- * The start rectangle comes from the last `org.prismengine.action.CLOCK_SNAPSHOT` broadcast sent by
- * the Launcher while its home clock glass was on screen. Without a fresh snapshot there is no
- * flight and the clock simply appears, which is the previous behaviour.
- *
- * The flight only moves the host View's translation/scale; it never touches alpha, so the host
- * keeps ownership of its own opacity animations. Because the glass layer mirrors the host every
- * pre-draw, the liquid glass stays glued to the glyphs for the whole flight.
+ * Snapshots are kept fresh by Launcher3 while the Home clock widget is visible on screen, and
+ * explicitly cleared when an app covers Home, so sitting on Home for >3s never expires the
+ * return-flight animation.
  */
 object PrismClockReturnFlight {
     private const val TAG = "PrismClockReturnFlight"
@@ -33,20 +29,25 @@ object PrismClockReturnFlight {
     const val EXTRA_RIGHT = "right"
     const val EXTRA_BOTTOM = "bottom"
 
-    private const val DURATION_MS = 320L
-    /** A snapshot older than this is treated as stale (screen already off / clock not on Home). */
-    private const val SNAPSHOT_MAX_AGE_MS = 3000L
+    private const val DURATION_MS = 340L
+    /** Generous validity window; cleared explicitly when Home is occluded by an app. */
+    private const val SNAPSHOT_MAX_AGE_MS = 600_000L
     private const val MIN_SIZE_PX = 8
 
     private val snapshot = Rect()
     @Volatile private var snapshotTimeMs = 0L
     private var animator: ValueAnimator? = null
 
-    /** Records the on-screen rectangle of the clock that was visible before screen-off. */
+    /** Records the on-screen rectangle of the Home clock, or clears it when empty. */
     fun recordSnapshot(left: Int, top: Int, right: Int, bottom: Int) {
-        if (right - left < MIN_SIZE_PX || bottom - top < MIN_SIZE_PX) return
-        snapshot.set(left, top, right, bottom)
-        snapshotTimeMs = SystemClock.elapsedRealtime()
+        if (right - left < MIN_SIZE_PX || bottom - top < MIN_SIZE_PX) {
+            clear()
+            return
+        }
+        synchronized(snapshot) {
+            snapshot.set(left, top, right, bottom)
+            snapshotTimeMs = SystemClock.elapsedRealtime()
+        }
     }
 
     fun clear() {
@@ -54,13 +55,29 @@ object PrismClockReturnFlight {
     }
 
     /**
-     * Starts the fly-back on [view]. Safe to call on every doze entry: it is a no-op when there is
-     * no fresh snapshot, when the view is not laid out, or when a flight is already running.
+     * Atomically consumes and returns the last Home clock screen rectangle if fresh, or null if
+     * unavailable. Used by Compose `CosFluidClockFace` to animate digits from Home back to
+     * Lockscreen/AOD on screen-off.
+     */
+    fun consumeSnapshotRect(): Rect? {
+        val ts = snapshotTimeMs
+        if (ts == 0L || SystemClock.elapsedRealtime() - ts > SNAPSHOT_MAX_AGE_MS) return null
+        synchronized(snapshot) {
+            if (snapshotTimeMs == 0L || snapshot.width() < MIN_SIZE_PX || snapshot.height() < MIN_SIZE_PX) {
+                return null
+            }
+            snapshotTimeMs = 0L
+            return Rect(snapshot)
+        }
+    }
+
+    /**
+     * Starts the fly-back on [view]. Safe to call on doze entry or fresh attach during screen-off.
      */
     fun start(view: View) {
         if (animator?.isRunning == true) return
-        if (SystemClock.elapsedRealtime() - snapshotTimeMs > SNAPSHOT_MAX_AGE_MS) return
         if (!view.isAttachedToWindow || view.width < MIN_SIZE_PX || view.height < MIN_SIZE_PX) return
+        val startRect = consumeSnapshotRect() ?: return
 
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
@@ -72,18 +89,14 @@ object PrismClockReturnFlight {
         val toHeight = (view.height * baseScaleY).toInt()
         if (toWidth < MIN_SIZE_PX || toHeight < MIN_SIZE_PX) return
 
-        val sx = (snapshot.width().toFloat() / toWidth).coerceIn(0.2f, 3f)
-        val sy = (snapshot.height().toFloat() / toHeight).coerceIn(0.2f, 3f)
+        val sx = (startRect.width().toFloat() / toWidth).coerceIn(0.2f, 3f)
+        val sy = (startRect.height().toFloat() / toHeight).coerceIn(0.2f, 3f)
         // Compensate for view.pivotX/pivotY so scaling around the pivot does not shift the visual
-        // top-left away from snapshot.left/top at f = 1f or any intermediate frame.
-        val dx = (snapshot.left - loc[0]).toFloat() + (sx - 1f) * baseScaleX * view.pivotX
-        val dy = (snapshot.top - loc[1]).toFloat() + (sy - 1f) * baseScaleY * view.pivotY
+        // top-left away from startRect.left/top at f = 1f or any intermediate frame.
+        val dx = (startRect.left - loc[0]).toFloat() + (sx - 1f) * baseScaleX * view.pivotX
+        val dy = (startRect.top - loc[1]).toFloat() + (sy - 1f) * baseScaleY * view.pivotY
         if (dx == 0f && dy == 0f && sx == 1f && sy == 1f) return
 
-        // Consume snapshot so repeated doze entries within SNAPSHOT_MAX_AGE_MS do not replay it.
-        snapshotTimeMs = 0L
-
-        // Only one flight may own the view at a time; a previous one may have been interrupted.
         animator?.cancel()
         animator = ValueAnimator.ofFloat(1f, 0f).apply {
             duration = DURATION_MS
@@ -97,8 +110,6 @@ object PrismClockReturnFlight {
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    // Never leave a residual offset behind: burn-in protection and AOD animations
-                    // also write translation/scale on this clock.
                     view.translationX = baseTranslationX
                     view.translationY = baseTranslationY
                     view.scaleX = baseScaleX
@@ -116,7 +127,7 @@ object PrismClockReturnFlight {
             })
             start()
         }
-        Log.i(TAG, "fly back from " + snapshot + " to " + loc[0] + "," + loc[1] + " " + toWidth + "x" + toHeight)
+        Log.i(TAG, "fly back from $startRect to ${loc[0]},${loc[1]} ${toWidth}x${toHeight}")
     }
 
     fun cancel() {

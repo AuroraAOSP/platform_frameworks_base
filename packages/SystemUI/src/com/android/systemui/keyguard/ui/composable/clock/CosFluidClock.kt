@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -62,6 +63,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.keyguard.data.repository.InWindowLauncherUnlockAnimationRepository
 import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.prism.PrismClockReturnFlight
 import com.android.systemui.prism.PrismFluidClockConfig
 import com.android.systemui.prism.PrismFluidClockParams
 import com.android.systemui.prism.PrismGlassConfig
@@ -171,15 +173,45 @@ constructor(
         val density = LocalDensity.current
         val view = LocalView.current
         val params = motionParams
+
+        // Screen-off return-flight state: morphs clock from Home rect back to Lockscreen/AOD rect.
+        var returnFromRect by remember { mutableStateOf<Rect?>(null) }
+        var returnProgress by remember { mutableFloatStateOf(0f) }
+
         DisposableEffect(Unit) {
             handedOff = false
             onDispose {
                 handedOff = false
                 lastDigits = null
                 lastPose = null
+                returnFromRect = null
+                returnProgress = 0f
                 PrismGlassSupport.releaseFluidClockGlyphs()
             }
         }
+
+        // Trigger smooth fly-back whenever the Lockscreen/AOD overlay enters with a fresh Home snapshot.
+        LaunchedEffect(Unit) {
+            val snap = PrismClockReturnFlight.consumeSnapshotRect()
+                ?: launcherState.launcherSmartspaceState.value
+                    ?.takeIf { it.visibleOnScreen && !it.boundsOnScreen.isEmpty }
+                    ?.boundsOnScreen
+                    ?.let { Rect(it) }
+            if (snap != null) {
+                returnFromRect = snap
+                returnProgress = 1f
+                animate(
+                    initialValue = 1f,
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = RETURN_FLIGHT_MS, easing = FastOutSlowInEasing),
+                ) { v, _ ->
+                    returnProgress = v
+                }
+                returnFromRect = null
+                returnProgress = 0f
+            }
+        }
+
         var clockTick by remember { mutableIntStateOf(0) }
         DisposableEffect(context) {
             val receiver =
@@ -293,7 +325,23 @@ constructor(
 
             val rest = restPose(region, large, time, density, params)
             val home = landing() ?: homePose(size.width, size.height, time, density, params)
-            val pose = rest.lerp(home, params.followHandFactor * p)
+            val basePose = rest.lerp(home, params.followHandFactor * p)
+            val retRect = returnFromRect
+            val retP = returnProgress
+            val pose = if (retRect != null && retP > 0.001f && p <= 0.01f) {
+                val retSize = retRect.width() / FluidDigits.width(time, 1f).coerceAtLeast(0.1f)
+                val retHeight = FluidDigits.stretchFor(retRect.height().toFloat(), retSize).coerceIn(1f, 1000f)
+                val fromHome = FluidClockPose(
+                    retRect.left - screenOffset.x,
+                    retRect.top - screenOffset.y,
+                    retSize,
+                    retHeight,
+                )
+                basePose.lerp(fromHome, retP)
+            } else {
+                basePose
+            }
+
             val h = pose.height.roundToInt().coerceIn(1, 1000)
             val width = FluidDigits.width(time, pose.textSize)
             val bottom = pose.top + pose.textSize * FluidDigits.heightEm(pose.height)
@@ -313,7 +361,8 @@ constructor(
             val dateSize = with(density) { (if (large) 17.sp else 14.sp).toPx() }
             datePaint.textSize = dateSize
             datePaint.color = WHITE
-            datePaint.alpha = (230 * a * (1f - (p * 4f).coerceAtMost(1f))).roundToInt()
+            val dateRetFade = (1f - retP).coerceIn(0f, 1f)
+            datePaint.alpha = (230 * a * dateRetFade * (1f - (p * 4f).coerceAtMost(1f))).roundToInt()
 
             val renderedGlass = if (useGlassGlyphs) {
                 renderGlyphGlass(view, surfaceLoc, time, pose, a, maskPaint)
@@ -456,5 +505,6 @@ constructor(
         const val LAVENDER = 0xFFD9CCFF.toInt()
         const val HANDOFF_TIMEOUT_MS = 180L
         const val HANDOFF_FADE_MS = 100
+        const val RETURN_FLIGHT_MS = 360
     }
 }

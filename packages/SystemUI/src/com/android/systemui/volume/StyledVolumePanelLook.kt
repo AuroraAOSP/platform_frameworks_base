@@ -12,6 +12,8 @@ import android.animation.PropertyValuesHolder
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -32,6 +34,7 @@ import com.android.app.animation.Interpolators
 import com.android.app.tracing.coroutines.launchInTraced
 import com.android.app.tracing.coroutines.launchTraced
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
+import com.android.systemui.prism.PrismWindowRegionGlass
 import com.android.systemui.res.R
 import com.android.systemui.volume.dialog.sliders.ui.CosVolumeSlim
 import com.android.systemui.volume.dialog.sliders.ui.VolumePanelSlider
@@ -152,6 +155,9 @@ class StyledVolumePanelLook(private val style: VolumePanelStyle) : VolumePanelLo
     }
 
     override fun CoroutineScope.bindPanel(view: View, host: VolumePanelLook.PanelHost) {
+        PrismWindowRegionGlass.attachAutoSync(view) {
+            VolumePanelStyle.resolveGlassParams(view.context)
+        }
         if (cardLayout != null) {
             bindCard(view, host)
         } else {
@@ -455,15 +461,31 @@ class StyledVolumePanelLook(private val style: VolumePanelStyle) : VolumePanelLo
             0
         }
         (layers.getDrawable(0) as? BackgroundBlurDrawable)?.setBlurRadius(blurPx)
+        if (supported && prismGlass != null) {
+            PrismWindowRegionGlass.syncWindow(this, prismGlass)
+        } else {
+            PrismWindowRegionGlass.clearWindow(this)
+        }
+        val darkMode = (context.resources.configuration.uiMode
+            and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val glassCardColor = prismGlass?.tint ?: if (darkMode) {
+            Color.argb(48, 22, 24, 30)
+        } else {
+            Color.argb(42, 255, 255, 255)
+        }
         (layers.getDrawable(1) as? GradientDrawable)?.setColor(
-            prismGlass?.tint ?: context.getColor(
-                when {
-                    isMyUi && supported -> R.color.volume_panel_myui_background_blur
-                    isMyUi -> R.color.volume_panel_myui_background_fallback
-                    supported -> R.color.volume_panel_oneui_background_blur
-                    else -> R.color.volume_panel_oneui_background_fallback
-                }
-            )
+            if (supported && prismGlass != null) {
+                glassCardColor
+            } else {
+                context.getColor(
+                    when {
+                        isMyUi && supported -> R.color.volume_panel_myui_background_blur
+                        isMyUi -> R.color.volume_panel_myui_background_fallback
+                        supported -> R.color.volume_panel_oneui_background_blur
+                        else -> R.color.volume_panel_oneui_background_fallback
+                    }
+                )
+            }
         )
     }
 }

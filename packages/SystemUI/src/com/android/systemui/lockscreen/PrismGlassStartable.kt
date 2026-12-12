@@ -53,16 +53,23 @@ class PrismGlassStartable @Inject constructor(
 
     private fun writeGlassJson(raw: String) {
         runCatching {
-            // Validate before touching the on-disk config.
             JSONObject(raw)
+            Settings.Secure.putStringForUser(
+                context.contentResolver,
+                PrismGlassConfig.SECURE_KEY,
+                raw,
+                UserHandle.USER_CURRENT,
+            )
             val file = File("/data/system/prism/active/glass.json")
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, ".glass.json.tmp")
-            tmp.writeText(raw)
-            tmp.setReadable(true, false)
-            if (!tmp.renameTo(file)) {
-                file.writeText(raw)
-                tmp.delete()
+            runCatching {
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, ".glass.json.tmp")
+                tmp.writeText(raw)
+                tmp.setReadable(true, false)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(raw)
+                    tmp.delete()
+                }
             }
             PrismGlassConfig.reload()
             PrismFluidClockConfig.reload()
@@ -89,6 +96,7 @@ class PrismGlassStartable @Inject constructor(
 
     override fun start() {
         PrismGlassConfig.appContext = context
+        PrismGlassConfig.reload()
         broadcastDispatcher.registerReceiver(
             receiver,
             IntentFilter(ACTION_THEME_CHANGED).apply { addAction(ACTION_CLOCK_SNAPSHOT) },
