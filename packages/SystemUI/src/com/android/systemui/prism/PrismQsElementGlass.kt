@@ -5,13 +5,17 @@
  *     single-pass BlurRegion post-process, taking 1 backdrop snapshot per frame across all elements).
  *   - Supports dual styles: Kyant0 optical liquid glass ("kyant") and HyperLight soft/liquid glass
  *     ("hyperlight") with full Prism parameter freedom.
+ *   - Occlusion-aware clipping for QS elements so elements hidden behind the notification shade or
+ *     container clip bounds never bleed out, and reliably restore on re-expansion.
  */
 package com.android.systemui.prism
 
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
-import android.graphics.RenderEffect
+import android.graphics.Path as AndroidPath
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.IBinder
 import android.util.Log
 import android.view.SurfaceControl
@@ -22,39 +26,42 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.WeakHashMap
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Visibility & alpha hooks provided by SystemUI containers (e.g. [QSFragmentCompose]) so
- * `BackgroundBlurDrawable` regions immediately deactivate when the container collapses,
- * preventing any region from ever leaking onto the lockscreen.
+ * Visibility, alpha, and clip-aperture hooks provided by SystemUI containers (e.g.
+ * [QSFragmentCompose]) so `BackgroundBlurDrawable` regions stay strictly clipped to the
+ * unoccluded QS aperture, hide when covered by the notification shade, and immediately restore
+ * when revealed again.
  */
 val LocalSystemUiGlassVisible = compositionLocalOf { true }
 val LocalSystemUiGlassAlpha = compositionLocalOf<() -> Float> { { 1f } }
+val LocalSystemUiGlassClipBounds = compositionLocalOf<() -> ComposeRect?> { { null } }
 
 private const val REGION_GLASS_MAGIC = 170184.0f
 
@@ -318,8 +325,7 @@ internal object PrismWindowRegionGlass {
         if (!windowSc.isValid) return
         val density = hostView.resources.displayMetrics.density
         val darkMode = (hostView.context.resources.configuration.uiMode
-            and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+            and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val stamp = 31L * params.hashCode() + (density * 100f).roundToInt() +
             (if (darkMode) 7L else 0L)
         synchronized(attachedStamps) {
@@ -364,7 +370,7 @@ internal object PrismWindowRegionGlass {
         }
     }
 
-    private fun buildRegionUniforms(
+    internal fun buildRegionUniforms(
         params: PrismGlassParams,
         density: Float,
         darkMode: Boolean,
@@ -372,7 +378,6 @@ internal object PrismWindowRegionGlass {
         val isHl = params.isHyperLight
         val refractionHeightPx = (params.refractionHeightDp * density)
             .coerceIn(6f * density, 64f * density)
-        // Kyant0 Lens demo uses up to 48dp; the old 42dp * 0.42 default was almost invisible.
         val refractionAmountPx = -(48f * density * params.refraction)
             .coerceIn(0f, 64f * density)
         val angleRad = Math.toRadians(params.lightAngleDeg.toDouble())
@@ -482,10 +487,7 @@ internal fun rememberPrismPowerMenuGlassParams(): PrismGlassParams? {
 
 /**
  * ROM-native single-pass HyperLight & Kyant0 liquid-glass modifier for SystemUI Compose elements
- * (QS tiles, brightness slider, volume panel, power menu):
- * uses Android's native HWUI [BackgroundBlurDrawable] (RenderThread-synced coordinates, zero
- * extra SurfaceControls, zero lockscreen leaks, 120Hz native speed) backed by SkiaRenderEngine's
- * single-pass Region Glass AGSL shader.
+ * (QS tiles, brightness slider, volume panel, power menu).
  */
 internal fun Modifier.prismQsElementGlass(shape: Shape): Modifier = composed {
     val params = rememberPrismQsGlassParams() ?: return@composed this
@@ -499,28 +501,37 @@ internal fun Modifier.prismSurfaceGlass(
 ): Modifier = composed {
     val hostView = LocalView.current
     if (params == null) {
-        // Glass was disabled/removed: drop the window post-process instead of leaving an
-        // inert (or, on an old RenderEngine, full-window) shader attached to the layer.
         LaunchedEffect(hostView) { PrismWindowRegionGlass.clearWindow(hostView) }
         return@composed this
     }
     val glassVisible = LocalSystemUiGlassVisible.current
     val alphaProvider = LocalSystemUiGlassAlpha.current
+    val clipBoundsProvider = LocalSystemUiGlassClipBounds.current
     val densityObj = LocalDensity.current
     val density = densityObj.density
+
+    var unclippedBounds by remember { mutableStateOf<ComposeRect?>(null) }
+    var clippedBounds by remember { mutableStateOf<ComposeRect?>(null) }
+    var redrawTick by remember { mutableIntStateOf(0) }
 
     val drawableHolder = remember(hostView) {
         object {
             var drawable: BackgroundBlurDrawable? = null
+            var lastViewRoot: android.view.ViewRootImpl? = null
             fun getOrCreate(): BackgroundBlurDrawable? {
-                drawable?.let { return it }
+                val vr = hostView.viewRootImpl ?: return null
+                if (drawable != null && lastViewRoot === vr) return drawable
+                hide()
                 return runCatching {
-                    hostView.viewRootImpl?.createBackgroundBlurDrawable()?.apply {
+                    vr.createBackgroundBlurDrawable().apply {
                         setColor(AndroidColor.TRANSPARENT)
                         setVisible(false, false)
                         alpha = 0
                     }
-                }.getOrNull()?.also { drawable = it }
+                }.getOrNull()?.also {
+                    drawable = it
+                    lastViewRoot = vr
+                }
             }
             fun hide() {
                 drawable?.let {
@@ -535,9 +546,15 @@ internal fun Modifier.prismSurfaceGlass(
         PrismWindowRegionGlass.syncWindow(hostView, params)
     }
 
+    // Critical: when glassVisible transitions false -> true (re-expanding QS after collapse),
+    // bump redrawTick AND invalidate hostView so drawWithContent always re-runs and restores
+    // any BackgroundBlurDrawable that was hidden during occlusion/collapse.
     LaunchedEffect(glassVisible, drawableHolder) {
         if (!glassVisible) {
             drawableHolder.hide()
+        } else {
+            redrawTick++
+            hostView.invalidate()
         }
     }
 
@@ -557,37 +574,114 @@ internal fun Modifier.prismSurfaceGlass(
         return min(params.cornerRadiusDp * density, min(w, h) * 0.5f)
     }
 
-    this.drawWithContent {
-        val w = size.width
-        val h = size.height
-        val liveAlpha = if (glassVisible) {
-            (alphaProvider() * effectiveViewAlpha(hostView)).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        if (liveAlpha > 0.02f && w > 4f && h > 4f) {
-            val bd = drawableHolder.getOrCreate()
-            if (bd != null) {
-                if (!PrismWindowRegionGlass.isBound(hostView)) {
-                    PrismWindowRegionGlass.syncWindow(hostView, params)
-                }
-                val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
-                val rPx = resolveRadiusPx(w, h)
-                bd.setBlurRadius(blurPx)
-                bd.setCornerRadius(rPx)
-                bd.setBounds(0, 0, w.roundToInt(), h.roundToInt())
-                bd.alpha = (liveAlpha * 255f).roundToInt().coerceIn(1, 255)
-                bd.setVisible(true, false)
-                bd.draw(drawContext.canvas.nativeCanvas)
+    this
+        .onGloballyPositioned { coords ->
+            if (!coords.isAttached) {
+                unclippedBounds = null
+                clippedBounds = null
+                return@onGloballyPositioned
             }
-        } else {
-            drawableHolder.hide()
+            val full = coords.boundsInWindow(clipBounds = false)
+            val vis = coords.boundsInWindow(clipBounds = true)
+            if (unclippedBounds != full || clippedBounds != vis) {
+                unclippedBounds = full
+                clippedBounds = vis
+            }
         }
-        // Foreground content (icons, text, slider thumb) is ALWAYS drawn sharp on top.
-        // The optical rim is rendered once by the SF Region Glass shader; a second
-        // per-tile RuntimeShader stroke only adds UI-thread/GPU cost and a hard edge.
-        drawContent()
-    }
+        .drawWithContent {
+            // Read redrawTick so visibility transitions always re-trigger drawWithContent.
+            @Suppress("UNUSED_VARIABLE")
+            val tick = redrawTick
+
+            val w = size.width
+            val h = size.height
+            val wInt = w.roundToInt()
+            val hInt = h.roundToInt()
+            val liveAlpha = if (glassVisible) {
+                (alphaProvider() * effectiveViewAlpha(hostView)).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            // Compute unoccluded local rectangle by intersecting:
+            // 1) Compose ancestor-clipped boundsInWindow
+            // 2) QS container aperture (LocalSystemUiGlassClipBounds)
+            // 3) Host View global visible rect (excludes off-screen / shade-occluded regions)
+            var localL = 0
+            var localT = 0
+            var localR = wInt
+            var localB = hInt
+            var occluded = false
+
+            val full = unclippedBounds
+            val vis = clippedBounds
+            if (full != null && vis != null && full.width > 1f && full.height > 1f) {
+                var effL = vis.left
+                var effT = vis.top
+                var effR = vis.right
+                var effB = vis.bottom
+
+                clipBoundsProvider()?.let { aperture ->
+                    effL = max(effL, aperture.left)
+                    effT = max(effT, aperture.top)
+                    effR = min(effR, aperture.right)
+                    effB = min(effB, aperture.bottom)
+                }
+
+                val hostVis = Rect()
+                if (hostView.getGlobalVisibleRect(hostVis) && !hostVis.isEmpty) {
+                    effL = max(effL, hostVis.left.toFloat())
+                    effT = max(effT, hostVis.top.toFloat())
+                    effR = min(effR, hostVis.right.toFloat())
+                    effB = min(effB, hostVis.bottom.toFloat())
+                } else {
+                    occluded = true
+                }
+
+                val visW = effR - effL
+                val visH = effB - effT
+                val areaRatio = (visW * visH) / max(full.width * full.height, 1f)
+                if (visW < 4f || visH < 4f || areaRatio < 0.04f) {
+                    occluded = true
+                } else {
+                    val scaleX = w / full.width
+                    val scaleY = h / full.height
+                    localL = floor((effL - full.left) * scaleX).toInt().coerceIn(0, wInt)
+                    localT = floor((effT - full.top) * scaleY).toInt().coerceIn(0, hInt)
+                    localR = ceil((effR - full.left) * scaleX).toInt().coerceIn(localL, wInt)
+                    localB = ceil((effB - full.top) * scaleY).toInt().coerceIn(localT, hInt)
+                    if (localR - localL < 4 || localB - localT < 4) {
+                        occluded = true
+                    }
+                }
+            }
+
+            if (!occluded && liveAlpha > 0.02f && w > 4f && h > 4f) {
+                val bd = drawableHolder.getOrCreate()
+                if (bd != null) {
+                    if (!PrismWindowRegionGlass.isBound(hostView)) {
+                        PrismWindowRegionGlass.syncWindow(hostView, params)
+                    }
+                    val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
+                    val rPx = resolveRadiusPx(w, h)
+                    // Flat-cut clipped edges against the occluding shade plate; preserve full
+                    // corner radius on all unclipped corners.
+                    val tl = if (localT <= 1 && localL <= 1) rPx else 0f
+                    val tr = if (localT <= 1 && localR >= wInt - 1) rPx else 0f
+                    val bl = if (localB >= hInt - 1 && localL <= 1) rPx else 0f
+                    val br = if (localB >= hInt - 1 && localR >= wInt - 1) rPx else 0f
+                    bd.setBlurRadius(blurPx)
+                    bd.setCornerRadius(tl, tr, bl, br)
+                    bd.setBounds(localL, localT, localR, localB)
+                    bd.alpha = (liveAlpha * 255f).roundToInt().coerceIn(1, 255)
+                    bd.setVisible(true, false)
+                    bd.draw(drawContext.canvas.nativeCanvas)
+                }
+            } else {
+                drawableHolder.hide()
+            }
+            drawContent()
+        }
 }
 
 private fun effectiveViewAlpha(view: View): Float {
@@ -603,58 +697,180 @@ private fun effectiveViewAlpha(view: View): Float {
 }
 
 /**
- * Optical liquid glass for individual notification cards (`NotificationBackgroundView`),
- * drawing the matching Kyant0 / HyperLight highlight border and syncing window Region Glass.
+ * Optical liquid glass for individual notification cards (`NotificationBackgroundView`):
+ * - Creates and maintains a per-view HWUI [BackgroundBlurDrawable] backed by
+ *   [PrismWindowRegionGlass] so notification cards render real Kyant0 / HyperLight liquid glass
+ *   (not just a border!).
+ * - Respects all 4 independent top/bottom corner radii (`mCornerRadii[0, 2, 4, 6]`) for both the
+ *   blur region AND the highlight rim path, fixing grouped notification top/bottom corner glitches.
  */
 object PrismNotificationGlass {
     private val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
         blendMode = android.graphics.BlendMode.PLUS
     }
+    private val borderPath = AndroidPath()
+    private val borderRect = RectF()
+    private val radiiBuf = FloatArray(8)
+    private val visRect = Rect()
     private var cachedBorderShader: RuntimeShader? = null
+
+    private class CardHolder(
+        var drawable: BackgroundBlurDrawable? = null,
+        var viewRoot: android.view.ViewRootImpl? = null,
+        var attachListener: View.OnAttachStateChangeListener? = null,
+    ) {
+        fun hide() {
+            drawable?.let {
+                it.setVisible(false, false)
+                it.alpha = 0
+            }
+        }
+    }
+
+    private val cardHolders = WeakHashMap<View, CardHolder>()
 
     private fun obtainBorderShader(): RuntimeShader? =
         cachedBorderShader ?: runCatching {
             RuntimeShader(KYANT_HIGHLIGHT_BORDER_SHADER).also { cachedBorderShader = it }
         }.getOrNull()
 
+    private fun obtainCardBlur(view: View): BackgroundBlurDrawable? {
+        val vr = view.viewRootImpl ?: return null
+        val holder = synchronized(cardHolders) {
+            cardHolders.getOrPut(view) {
+                val h = CardHolder()
+                val l = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {}
+                    override fun onViewDetachedFromWindow(v: View) {
+                        h.hide()
+                        h.drawable = null
+                        h.viewRoot = null
+                    }
+                }
+                h.attachListener = l
+                view.addOnAttachStateChangeListener(l)
+                h
+            }
+        }
+        if (holder.drawable != null && holder.viewRoot === vr) return holder.drawable
+        holder.hide()
+        return runCatching {
+            vr.createBackgroundBlurDrawable().apply {
+                setColor(AndroidColor.TRANSPARENT)
+                setVisible(false, false)
+                alpha = 0
+            }
+        }.getOrNull()?.also {
+            holder.drawable = it
+            holder.viewRoot = vr
+        }
+    }
+
     @JvmStatic
     fun isEnabled(): Boolean = PrismGlassConfig.qsEnabled()
 
     @JvmStatic
-    fun cardAlphaScale(): Float = if (PrismGlassConfig.qsEnabled()) 0.48f else 1f
+    fun cardAlphaScale(): Float = if (PrismGlassConfig.qsEnabled()) 0.42f else 1f
+
+    @JvmStatic
+    fun hideCardGlass(view: View) {
+        synchronized(cardHolders) { cardHolders[view] }?.hide()
+    }
 
     @JvmStatic
     fun drawCardOverlay(
         view: View,
         canvas: android.graphics.Canvas,
-        bounds: android.graphics.Rect?,
+        bounds: Rect?,
         cornerRadii: FloatArray?,
     ) {
         val params = PrismGlassConfig.paramsForQs()
         if (params == null || bounds == null || bounds.isEmpty) {
+            hideCardGlass(view)
             view.setBackdropRenderEffect(null)
             return
         }
+        val effAlpha = effectiveViewAlpha(view)
+        if (effAlpha <= 0.02f || !view.getGlobalVisibleRect(visRect) || visRect.isEmpty) {
+            hideCardGlass(view)
+            return
+        }
+
         val density = view.resources.displayMetrics.density
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
-        val rPx = cornerRadii?.firstOrNull()?.takeIf { it > 0f }
-            ?: min(params.cornerRadiusDp * density, min(w, h) * 0.5f)
+        if (w <= 4f || h <= 4f) {
+            hideCardGlass(view)
+            return
+        }
+
+        val maxR = min(w, h) * 0.5f
+        val defaultR = min(params.cornerRadiusDp * density, maxR)
+        // Android GradientDrawable / NotificationBackgroundView mCornerRadii layout:
+        // [tlX, tlY, trX, trY, brX, brY, blX, blY]
+        val tl = if (cornerRadii != null && cornerRadii.size >= 8) {
+            cornerRadii[0].coerceIn(0f, maxR)
+        } else {
+            defaultR
+        }
+        val tr = if (cornerRadii != null && cornerRadii.size >= 8) {
+            cornerRadii[2].coerceIn(0f, maxR)
+        } else {
+            tl
+        }
+        val br = if (cornerRadii != null && cornerRadii.size >= 8) {
+            cornerRadii[4].coerceIn(0f, maxR)
+        } else {
+            tl
+        }
+        val bl = if (cornerRadii != null && cornerRadii.size >= 8) {
+            cornerRadii[6].coerceIn(0f, maxR)
+        } else {
+            br
+        }
+
+        // 1. Sync single-pass Region Glass shader on the shade window & emit real blur region.
+        if (!PrismWindowRegionGlass.isBound(view)) {
+            PrismWindowRegionGlass.syncWindow(view, params)
+        }
+        val bd = obtainCardBlur(view)
+        if (bd != null) {
+            val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
+            bd.setColor(AndroidColor.TRANSPARENT)
+            bd.setBlurRadius(blurPx)
+            bd.setCornerRadius(tl, tr, bl, br)
+            bd.setBounds(bounds)
+            bd.alpha = (effAlpha * 255f).roundToInt().coerceIn(1, 255)
+            bd.setVisible(true, false)
+            bd.draw(canvas)
+        }
+
+        // 2. Draw crisp luminous highlight rim matching the exact 4-corner radii.
         val strength = if (params.isHyperLight) params.directionalLight else params.edgeHighlight
-        if (strength > 0.01f && w > 2f && h > 2f) {
+        if (strength > 0.01f) {
             runCatching {
                 val sh = obtainBorderShader() ?: return@runCatching
+                val avgR = (tl + tr + br + bl) * 0.25f
                 sh.setFloatUniform("size", w, h)
-                sh.setFloatUniform("radius", rPx)
+                sh.setFloatUniform("radius", avgR)
                 sh.setFloatUniform("angle", Math.toRadians(params.lightAngleDeg.toDouble()).toFloat())
-                sh.setFloatUniform("intensityScale", (strength * 0.55f).coerceIn(0f, 0.80f))
+                sh.setFloatUniform("intensityScale", (strength * 0.55f * effAlpha).coerceIn(0f, 0.80f))
                 sh.setFloatUniform("dynamicBorder", if (params.isHyperLight && !params.dynamicBorder) 0f else 1f)
                 borderPaint.shader = sh
                 borderPaint.strokeWidth = (if (params.isHyperLight) params.borderThicknessDp else 0.75f) * density
+
+                radiiBuf[0] = tl; radiiBuf[1] = tl
+                radiiBuf[2] = tr; radiiBuf[3] = tr
+                radiiBuf[4] = br; radiiBuf[5] = br
+                radiiBuf[6] = bl; radiiBuf[7] = bl
+                borderRect.set(0f, 0f, w, h)
+                borderPath.reset()
+                borderPath.addRoundRect(borderRect, radiiBuf, AndroidPath.Direction.CW)
+
                 canvas.save()
                 canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-                canvas.drawRoundRect(0f, 0f, w, h, rPx, rPx, borderPaint)
+                canvas.drawPath(borderPath, borderPaint)
                 canvas.restore()
             }
         }
