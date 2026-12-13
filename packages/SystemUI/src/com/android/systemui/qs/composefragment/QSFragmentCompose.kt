@@ -120,6 +120,10 @@ import com.android.systemui.brightness.ui.compose.ContainerColors
 import com.android.systemui.prism.LocalSystemUiGlassAlpha
 import com.android.systemui.prism.LocalSystemUiGlassClipBounds
 import com.android.systemui.prism.LocalSystemUiGlassVisible
+import com.android.systemui.prism.PrismQuickQuickSettingsHost
+import com.android.systemui.prism.PrismQuickSettingsHost
+import com.android.systemui.prism.rememberPrismQsPanelSpec
+import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.compose.modifiers.sysUiResTagContainer
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.dagger.qualifiers.Background
@@ -284,10 +288,22 @@ constructor(
         PlatformTheme(isDarkTheme = if (notificationShadeBlur()) isSystemInDarkTheme() else true) {
             ProvideShortcutHelperIndication(interactionsConfig = interactionsConfig()) {
                 var qsClipAperture by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                val prismQsPanelCompat = rememberPrismQsPanelSpec()
+                val isKeyguardState = viewModel.statusBarState == StatusBarState.KEYGUARD
+                val glassAllowedByTheme = when {
+                    prismQsPanelCompat == null -> true
+                    prismQsPanelCompat.renderEngine.mode == "metro_flat" || !prismQsPanelCompat.surface.useRegionGlass -> false
+                    prismQsPanelCompat.lockscreenCompat.disableGlassOnKeyguard && isKeyguardState -> false
+                    else -> true
+                }
+                val effectiveGlassVisible =
+                    viewModel.isQsVisibleAndAnyShadeExpanded &&
+                        glassAllowedByTheme &&
+                        viewModel.viewAlpha > 0.01f
                 CompositionLocalProvider(
-                    LocalSystemUiGlassVisible provides viewModel.isQsVisibleAndAnyShadeExpanded,
+                    LocalSystemUiGlassVisible provides effectiveGlassVisible,
                     LocalSystemUiGlassAlpha provides {
-                        if (viewModel.isQsVisibleAndAnyShadeExpanded) viewModel.viewAlpha else 0f
+                        if (effectiveGlassVisible) viewModel.viewAlpha else 0f
                     },
                     LocalSystemUiGlassClipBounds provides { qsClipAperture },
                 ) {
@@ -763,13 +779,6 @@ constructor(
                             }
                         }
                         .let { state -> { state.value } }
-                val Tiles =
-                    @Composable {
-                        QuickQuickSettings(
-                            viewModel = viewModel.quickQuickSettingsViewModel,
-                            listening = isListening,
-                        )
-                    }
                 val Media =
                     @Composable {
                         if (viewModel.qqsMediaVisible) {
@@ -792,6 +801,28 @@ constructor(
                                 visible = isListening,
                                 location = Media.Location.SHADE,
                                 expansion = { viewModel.expansionState.progress },
+                            )
+                        }
+                    }
+                val prismQsPanel = rememberPrismQsPanelSpec()
+                val Tiles =
+                    @Composable {
+                        if (prismQsPanel != null) {
+                            PrismQuickQuickSettingsHost(
+                                spec = prismQsPanel,
+                                tiles = viewModel.quickQuickSettingsViewModel.tileViewModels.map { it.tile },
+                                brightnessViewModel = viewModel.containerViewModel.brightnessSliderViewModel,
+                                showBrightness = viewModel.isBrightnessSliderVisible,
+                                media = Media,
+                                listening = isListening,
+                                expansion = { viewModel.expansionState.progress },
+                                onExpandRequest = {},
+                                onOpenSettings = {},
+                            )
+                        } else {
+                            QuickQuickSettings(
+                                viewModel = viewModel.quickQuickSettingsViewModel,
+                                listening = isListening,
                             )
                         }
                     }
@@ -926,6 +957,7 @@ constructor(
                                     )
                                 }
                             }
+                        val prismQsPanel = rememberPrismQsPanelSpec()
                         Box(
                             modifier =
                                 Modifier.fillMaxWidth()
@@ -936,33 +968,52 @@ constructor(
                                         end = qsHorizontalMargin(),
                                     )
                         ) {
-                            QuickSettingsLayout(
-                                brightness =
-                                    if (viewModel.isBrightnessSliderVisible) {
-                                        {
-                                            Element(
-                                                Elements.BrightnessSlider,
-                                                modifier = Modifier,
-                                            ) {
-                                                BrightnessSliderElement()
+                            if (prismQsPanel != null) {
+                                PrismQuickSettingsHost(
+                                    spec = prismQsPanel,
+                                    tiles = containerViewModel.tileGridViewModel.tileViewModels,
+                                    brightnessViewModel = containerViewModel.brightnessSliderViewModel,
+                                    footerActionsViewModel = viewModel.footerActionsViewModel,
+                                    showBrightness = viewModel.isBrightnessSliderVisible,
+                                    showMedia = viewModel.qsMediaVisible,
+                                    media = Media,
+                                    listening = isListening,
+                                    expansion = { viewModel.expansionState.progress },
+                                    onEditClick = { containerViewModel.editModeViewModel.startEditing() },
+                                    onCollapseRequest = {},
+                                )
+                            } else {
+                                QuickSettingsLayout(
+                                    brightness =
+                                        if (viewModel.isBrightnessSliderVisible) {
+                                            {
+                                                Element(
+                                                    Elements.BrightnessSlider,
+                                                    modifier = Modifier,
+                                                ) {
+                                                    BrightnessSliderElement()
+                                                }
                                             }
-                                        }
-                                    } else {
-                                        {}
-                                    },
-                                tiles = TileGrid,
-                                media = Media,
-                                mediaInRow = viewModel.qsMediaInRow,
-                            )
+                                        } else {
+                                            {}
+                                        },
+                                    tiles = TileGrid,
+                                    media = Media,
+                                    mediaInRow = viewModel.qsMediaInRow,
+                                )
+                            }
                         }
                     }
                 }
-                QuickSettingsTheme {
-                    Element(
-                        Elements.FooterActions,
-                        Modifier.sysuiResTag(ResIdTags.qsFooterActions),
-                    ) {
-                        FooterActions(viewModel = viewModel.footerActionsViewModel)
+                val prismFooterSpec = rememberPrismQsPanelSpec()
+                if (prismFooterSpec == null || prismFooterSpec.footer.style == "stock") {
+                    QuickSettingsTheme {
+                        Element(
+                            Elements.FooterActions,
+                            Modifier.sysuiResTag(ResIdTags.qsFooterActions),
+                        ) {
+                            FooterActions(viewModel = viewModel.footerActionsViewModel)
+                        }
                     }
                 }
             }

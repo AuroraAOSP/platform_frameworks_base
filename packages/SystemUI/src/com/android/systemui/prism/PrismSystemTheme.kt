@@ -133,6 +133,100 @@ object PrismSystemTheme {
         val accentColor: Int? = null,
     )
 
+
+    /**
+     * Theme-embedded rendering engine descriptor for QS & Notification Shade.
+     * Themes can ship their own AGSL fragment shaders (e.g. real-scene liquid glass
+     * refraction / directional card light / edge sweep / reveal border) inside `.prism/shaders/`.
+     */
+    data class QsRenderEngine(
+        val mode: String = "stock", // "stock" | "metro_flat" | "hyperlight_glass" | "custom_agsl"
+        val regionGlassShader: String? = null,
+        val cardSurfaceShader: String? = null,
+        val edgeSweepShader: String? = null,
+        val blurRadiusDp: Float = 26f,
+        val refractionHeightDp: Float = 22f,
+        val refractionAmountDp: Float = 44f,
+        val chromaticAberration: Boolean = true,
+        val depthEffect: Boolean = true,
+        val directionalLight: Float = 0.42f,
+        val saturation: Float = 1.24f,
+        val tintAlpha: Float = 0.22f,
+        val tintColor: Int? = null,
+        val useRealSceneGlass: Boolean = true,
+    )
+
+    data class QsTileSpec(
+        val columns: Int = 4,
+        val gapDp: Float = 12f,
+        val cornerRadiusDp: Float = 20f,
+        val activeColor: Int? = null,
+        val inactiveColor: Int? = null,
+        val borderColor: Int? = null,
+        val borderWidthDp: Float = 0f,
+        val showLabels: Boolean = true,
+    )
+
+    data class QsSurfaceSpec(
+        val useRegionGlass: Boolean = false,
+        val cardCornerRadiusDp: Float = 24f,
+        val sliderCornerRadiusDp: Float = 24f,
+        val backdropScrimColor: Int? = null,
+    )
+
+    data class QsMotionSpec(
+        val pressScale: Float = 0.96f,
+        val pressTiltDeg: Float = 0f,
+        val cascadeMotion: Boolean = false,
+    )
+
+    data class QsFooterConfig(
+        val style: String = "stock", // "stock" | "metro_links" | "coloros_inline"
+        val showSettings: Boolean = true,
+        val showPower: Boolean = true,
+        val showEdit: Boolean = true,
+        val showExpandToggle: Boolean = false,
+    )
+
+    data class LockscreenCompat(
+        val disableGlassOnAod: Boolean = true,
+        val disableGlassOnKeyguard: Boolean = false,
+        val preserveKeyguardClock: Boolean = true,
+        val preserveUdfpsLayer: Boolean = true,
+        val zeroBlurOnDoze: Boolean = true,
+    )
+
+    /**
+     * Declarative QS panel adaptation contract (`system/qs_panel.json`).
+     */
+    data class QsPanel(
+        val layoutMode: String = "stock", // "stock" | "win10_metro" | "coloros_liquid_glass"
+        val qqsColumns: Int = 4,
+        val tiles: QsTileSpec = QsTileSpec(),
+        val surface: QsSurfaceSpec = QsSurfaceSpec(),
+        val motion: QsMotionSpec = QsMotionSpec(),
+        val renderEngine: QsRenderEngine = QsRenderEngine(),
+        val footer: QsFooterConfig = QsFooterConfig(),
+        val lockscreenCompat: LockscreenCompat = LockscreenCompat(),
+    )
+
+    /**
+     * Declarative Notification Shade adaptation contract (`system/notifications.json`).
+     */
+    data class NotificationShade(
+        val style: String = "stock", // "stock" | "metro_flat" | "coloros_glass"
+        val cornerRadiusDp: Float? = null,
+        val borderWidthDp: Float = 0f,
+        val borderColor: Int? = null,
+        val accentStripeWidthDp: Float = 0f,
+        val accentColor: Int? = null,
+        val cardAlphaScale: Float = 0.36f,
+        val useRealSceneGlass: Boolean = false,
+        val regionGlassShaderPath: String? = null,
+        val disableGlassOnAod: Boolean = true,
+        val disableGlassOnKeyguard: Boolean = false,
+    )
+
     data class AodGraphic(
         val image: File? = null,
         val frames: List<File> = emptyList(),
@@ -146,6 +240,7 @@ object PrismSystemTheme {
 
     /** Upper bound on how often the hot paths re-stat `generation.txt`. */
     private const val GENERATION_POLL_MS = 500L
+    private const val MAX_SHADER_BYTES = 32 * 1024L
 
     private var cachedGeneration = Long.MIN_VALUE
     private var lastGenerationCheck = 0L
@@ -160,6 +255,8 @@ object PrismSystemTheme {
     private var cachedCutoutRing: CutoutRing? = null
     private var cachedDynamicBar: DynamicBar? = null
     private var cachedAodGraphic: AodGraphic? = null
+    private var cachedQsPanel: QsPanel? = null
+    private var cachedNotificationShade: NotificationShade? = null
 
     /** True when a Prism snapshot is staged and no safety fallback is armed. */
     fun isActive(): Boolean = !safeModeFlag.exists() && generationFile.isFile
@@ -234,6 +331,52 @@ object PrismSystemTheme {
         return cachedAodGraphic
     }
 
+    @Synchronized
+    fun qsPanel(): QsPanel? {
+        refreshIfNeeded()
+        return cachedQsPanel
+    }
+
+    @Synchronized
+    fun notificationShade(): NotificationShade? {
+        refreshIfNeeded()
+        return cachedNotificationShade
+    }
+
+    /**
+     * Reads a theme-embedded AGSL shader source file from the active staged snapshot
+     * (`/data/system/prism/active/shaders/<name>` or `<path>`), enforcing strict sandbox
+     * rules: no path traversal, UTF-8 only, no null bytes, max 32 KiB.
+     */
+    fun readShaderSource(packPath: String?): String? {
+        if (!isActive() || packPath.isNullOrBlank()) return null
+        if (packPath.contains("..") || packPath.contains('\u0000')) return null
+        val rel = packPath.trimStart('/')
+        val baseName = rel.substringAfterLast('/')
+        if (baseName.isBlank() || (!baseName.endsWith(".agsl") && !baseName.endsWith(".sksl"))) {
+            return null
+        }
+        val candidates = listOf(
+            File(ACTIVE, rel),
+            File(File(ACTIVE, "shaders"), baseName),
+            File(File(ACTIVE, "qs_panel"), baseName),
+        )
+        val activeCanonical = runCatching { ACTIVE.canonicalFile }.getOrNull() ?: return null
+        for (candidate in candidates) {
+            if (!candidate.isFile) continue
+            val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: continue
+            if (!canonical.path.startsWith(activeCanonical.path + File.separator)) continue
+            if (canonical.length() <= 0L || canonical.length() > MAX_SHADER_BYTES) {
+                Log.w(TAG, "Ignoring oversized/empty theme shader: $baseName")
+                return null
+            }
+            val text = runCatching { canonical.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            if (text.contains('\u0000') || !text.contains("main(")) continue
+            return text
+        }
+        return null
+    }
+
     private fun refreshIfNeeded() {
         val now = SystemClock.uptimeMillis()
         if (cachedGeneration != Long.MIN_VALUE && now - lastGenerationCheck < GENERATION_POLL_MS) {
@@ -253,6 +396,8 @@ object PrismSystemTheme {
         cachedCutoutRing = readCutoutRing()
         cachedDynamicBar = readDynamicBar()
         cachedAodGraphic = readAodGraphic()
+        cachedQsPanel = readQsPanel()
+        cachedNotificationShade = readNotificationShade()
     }
 
     /** The bridge stores pack-relative paths; the staged file keeps only the basename. */
@@ -528,6 +673,144 @@ object PrismSystemTheme {
             accentColor = parseHexColor(if (root.isNull("accentColor")) null else root.optString("accentColor", null)),
             imageSizeDp = root.optInt("imageSizeDp", 240).coerceIn(96, 360),
             positionYFraction = root.optDouble("positionYFraction", 0.42).toFloat().coerceIn(0.1f, 0.85f),
+        )
+    }
+
+    private fun readQsPanel(): QsPanel? {
+        if (!isActive()) return null
+        val root =
+            readJson(File(ACTIVE, "system"), "qs_panel.json")
+                ?: readJson(File(ACTIVE, "qs_panel"), "config.json")
+                ?: readJson(ACTIVE, "qs_panel.json")
+                ?: return null
+        val layoutMode = root.optString("layoutMode", root.optString("preset", "stock")).trim().lowercase()
+        if (layoutMode == "stock" && !root.optBoolean("enabled", false)) return null
+
+        val tilesObj = root.optJSONObject("tiles")
+        val tiles = if (tilesObj != null) {
+            QsTileSpec(
+                columns = tilesObj.optInt("columns", 4).coerceIn(2, 6),
+                gapDp = tilesObj.optDouble("gapDp", 12.0).toFloat().coerceIn(2f, 28f),
+                cornerRadiusDp = tilesObj.optDouble("cornerRadiusDp", 20.0).toFloat().coerceIn(0f, 48f),
+                activeColor = parseHexColor(if (tilesObj.isNull("activeColor")) null else tilesObj.optString("activeColor", null)),
+                inactiveColor = parseHexColor(if (tilesObj.isNull("inactiveColor")) null else tilesObj.optString("inactiveColor", null)),
+                borderColor = parseHexColor(if (tilesObj.isNull("borderColor")) null else tilesObj.optString("borderColor", null)),
+                borderWidthDp = tilesObj.optDouble("borderWidthDp", 0.0).toFloat().coerceIn(0f, 4f),
+                showLabels = tilesObj.optBoolean("showLabels", true),
+            )
+        } else {
+            QsTileSpec()
+        }
+
+        val surfaceObj = root.optJSONObject("surface")
+        val surface = if (surfaceObj != null) {
+            QsSurfaceSpec(
+                useRegionGlass = surfaceObj.optBoolean("useRegionGlass", false),
+                cardCornerRadiusDp = surfaceObj.optDouble("cardCornerRadiusDp", 24.0).toFloat().coerceIn(0f, 48f),
+                sliderCornerRadiusDp = surfaceObj.optDouble("sliderCornerRadiusDp", 24.0).toFloat().coerceIn(0f, 48f),
+                backdropScrimColor = parseHexColor(if (surfaceObj.isNull("backdropScrimColor")) null else surfaceObj.optString("backdropScrimColor", null)),
+            )
+        } else {
+            QsSurfaceSpec()
+        }
+
+        val motionObj = root.optJSONObject("motion")
+        val motion = if (motionObj != null) {
+            QsMotionSpec(
+                pressScale = motionObj.optDouble("pressScale", 0.96).toFloat().coerceIn(0.85f, 1.0f),
+                pressTiltDeg = motionObj.optDouble("pressTiltDeg", 0.0).toFloat().coerceIn(0f, 12f),
+                cascadeMotion = motionObj.optBoolean("cascadeMotion", false),
+            )
+        } else {
+            QsMotionSpec()
+        }
+
+        val engineObj = root.optJSONObject("renderEngine")
+        val renderEngine = if (engineObj != null) {
+            QsRenderEngine(
+                mode = engineObj.optString("mode", "stock").trim().lowercase(),
+                regionGlassShader = engineObj.optString("regionGlassShader", "").ifBlank { null },
+                cardSurfaceShader = engineObj.optString("cardSurfaceShader", "").ifBlank { null },
+                edgeSweepShader = engineObj.optString("edgeSweepShader", "").ifBlank { null },
+                blurRadiusDp = engineObj.optDouble("blurRadiusDp", 26.0).toFloat().coerceIn(0f, 64f),
+                refractionHeightDp = engineObj.optDouble("refractionHeightDp", 22.0).toFloat().coerceIn(0f, 48f),
+                refractionAmountDp = engineObj.optDouble("refractionAmountDp", 44.0).toFloat().coerceIn(0f, 80f),
+                chromaticAberration = engineObj.optBoolean("chromaticAberration", true),
+                depthEffect = engineObj.optBoolean("depthEffect", true),
+                directionalLight = engineObj.optDouble("directionalLight", 0.42).toFloat().coerceIn(0f, 1.5f),
+                saturation = engineObj.optDouble("saturation", 1.24).toFloat().coerceIn(0.5f, 2.0f),
+                tintAlpha = engineObj.optDouble("tintAlpha", 0.22).toFloat().coerceIn(0f, 0.9f),
+                tintColor = parseHexColor(if (engineObj.isNull("tintColor")) null else engineObj.optString("tintColor", null)),
+                useRealSceneGlass = engineObj.optBoolean("useRealSceneGlass", surface.useRegionGlass),
+            )
+        } else {
+            QsRenderEngine(useRealSceneGlass = surface.useRegionGlass)
+        }
+
+        val footerObj = root.optJSONObject("footer")
+        val footer = if (footerObj != null) {
+            QsFooterConfig(
+                style = footerObj.optString("style", "stock").trim().lowercase(),
+                showSettings = footerObj.optBoolean("showSettings", true),
+                showPower = footerObj.optBoolean("showPower", true),
+                showEdit = footerObj.optBoolean("showEdit", true),
+                showExpandToggle = footerObj.optBoolean("showExpandToggle", false),
+            )
+        } else {
+            QsFooterConfig()
+        }
+
+        val compatObj = root.optJSONObject("lockscreenCompat")
+        val lockscreenCompat = if (compatObj != null) {
+            LockscreenCompat(
+                disableGlassOnAod = compatObj.optBoolean("disableGlassOnAod", true),
+                disableGlassOnKeyguard = compatObj.optBoolean("disableGlassOnKeyguard", false),
+                preserveKeyguardClock = compatObj.optBoolean("preserveKeyguardClock", true),
+                preserveUdfpsLayer = compatObj.optBoolean("preserveUdfpsLayer", true),
+                zeroBlurOnDoze = compatObj.optBoolean("zeroBlurOnDoze", true),
+            )
+        } else {
+            LockscreenCompat()
+        }
+
+        return QsPanel(
+            layoutMode = layoutMode,
+            qqsColumns = root.optInt("qqsColumns", 4).coerceIn(2, 6),
+            tiles = tiles,
+            surface = surface,
+            motion = motion,
+            renderEngine = renderEngine,
+            footer = footer,
+            lockscreenCompat = lockscreenCompat,
+        )
+    }
+
+    private fun readNotificationShade(): NotificationShade? {
+        if (!isActive()) return null
+        val root =
+            readJson(File(ACTIVE, "system"), "notifications.json")
+                ?: readJson(File(ACTIVE, "notifications"), "config.json")
+                ?: readJson(ACTIVE, "notifications.json")
+                ?: return null
+        val style = root.optString("style", "stock").trim().lowercase()
+        if (style == "stock" && !root.optBoolean("enabled", false)) return null
+        val radius = if (root.isNull("cornerRadiusDp") || !root.has("cornerRadiusDp")) {
+            null
+        } else {
+            root.optDouble("cornerRadiusDp", 20.0).toFloat().coerceIn(0f, 48f)
+        }
+        return NotificationShade(
+            style = style,
+            cornerRadiusDp = radius,
+            borderWidthDp = root.optDouble("borderWidthDp", 0.0).toFloat().coerceIn(0f, 4f),
+            borderColor = parseHexColor(if (root.isNull("borderColor")) null else root.optString("borderColor", null)),
+            accentStripeWidthDp = root.optDouble("accentStripeWidthDp", 0.0).toFloat().coerceIn(0f, 8f),
+            accentColor = parseHexColor(if (root.isNull("accentColor")) null else root.optString("accentColor", null)),
+            cardAlphaScale = root.optDouble("cardAlphaScale", 0.36).toFloat().coerceIn(0.05f, 1f),
+            useRealSceneGlass = root.optBoolean("useRealSceneGlass", style == "coloros_glass"),
+            regionGlassShaderPath = root.optString("regionGlassShader", "").ifBlank { null },
+            disableGlassOnAod = root.optBoolean("disableGlassOnAod", true),
+            disableGlassOnKeyguard = root.optBoolean("disableGlassOnKeyguard", false),
         )
     }
 }

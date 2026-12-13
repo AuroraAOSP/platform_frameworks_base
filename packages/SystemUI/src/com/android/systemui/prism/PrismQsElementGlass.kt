@@ -43,9 +43,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -302,6 +304,8 @@ private val KYANT_HIGHLIGHT_BORDER_SHADER = """
 internal object PrismWindowRegionGlass {
     private const val TAG = "PrismWindowRegionGlass"
     @Volatile private var sharedToken: IBinder? = null
+    private val customTokens = LinkedHashMap<String, IBinder>()
+    private val failedShaderHashes = HashSet<String>()
     private val attachedStamps = WeakHashMap<SurfaceControl, Long>()
     private val autoSyncHolders = WeakHashMap<View, AutoSyncHolder>()
 
@@ -310,7 +314,40 @@ internal object PrismWindowRegionGlass {
         val attach: View.OnAttachStateChangeListener,
     )
 
-    private fun ensureToken(): IBinder? {
+    private fun sha256Hex(source: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format("%02x", b))
+        }
+        return sb.toString()
+    }
+
+    private fun ensureToken(customAgslSource: String? = null): IBinder? {
+        val trimmed = customAgslSource?.trim()
+        if (!trimmed.isNullOrEmpty() && trimmed.length <= 32 * 1024 && trimmed.contains("main(")) {
+            val hash = sha256Hex(trimmed)
+            synchronized(this) {
+                customTokens[hash]?.let { return it }
+                if (!failedShaderHashes.contains(hash)) {
+                    val registered = runCatching {
+                        SurfaceControl.registerShader("PrismThemeGlass_${hash.take(12)}", trimmed)
+                    }.onFailure {
+                        Log.w(TAG, "Theme AGSL shader registration failed (falling back to built-in)", it)
+                    }.getOrNull()
+                    if (registered != null) {
+                        if (customTokens.size >= 8) {
+                            val oldest = customTokens.keys.firstOrNull()
+                            if (oldest != null) customTokens.remove(oldest)
+                        }
+                        customTokens[hash] = registered
+                        return registered
+                    } else {
+                        failedShaderHashes.add(hash)
+                    }
+                }
+            }
+        }
         sharedToken?.let { return it }
         synchronized(this) {
             sharedToken?.let { return it }
@@ -369,19 +406,20 @@ internal object PrismWindowRegionGlass {
         }
     }
 
-    fun syncWindow(hostView: View, params: PrismGlassParams) {
+    fun syncWindow(hostView: View, params: PrismGlassParams, customAgslSource: String? = null) {
         if (!hostView.isAttachedToWindow) return
         val windowSc = hostView.viewRootImpl?.surfaceControl ?: return
         if (!windowSc.isValid) return
         val density = hostView.resources.displayMetrics.density
         val darkMode = (hostView.context.resources.configuration.uiMode
             and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val stamp = 31L * params.hashCode() + (density * 100f).roundToInt() +
-            (if (darkMode) 7L else 0L)
+        val shaderStamp = customAgslSource?.hashCode()?.toLong() ?: 0L
+        val stamp = 31L * (31L * params.hashCode() + shaderStamp) +
+            (density * 100f).roundToInt() + (if (darkMode) 7L else 0L)
         synchronized(attachedStamps) {
             if (attachedStamps[windowSc] == stamp) return
         }
-        val token = ensureToken() ?: return
+        val token = ensureToken(customAgslSource) ?: return
         val uniforms = buildRegionUniforms(params, density, darkMode)
         runCatching {
             SurfaceControl.Transaction().use { tx ->
@@ -584,10 +622,50 @@ internal fun Modifier.prismQsElementGlass(shape: Shape): Modifier = composed {
     prismSurfaceGlass(shape = shape, params = params)
 }
 
+private fun tintWithAlpha(baseColor: Int?, alphaFraction: Float): Int? {
+    if (baseColor == null && alphaFraction <= 0.005f) return null
+    val rgb = (baseColor ?: 0xFF121824.toInt()) and 0x00FFFFFF
+    val a = (alphaFraction.coerceIn(0f, 0.9f) * 255f).roundToInt().coerceIn(0, 255)
+    return (a shl 24) or rgb
+}
+
+internal fun PrismSystemTheme.QsPanel.toGlassParams(): PrismGlassParams? {
+    if (!surface.useRegionGlass && !renderEngine.useRealSceneGlass) return null
+    if (renderEngine.mode == "metro_flat") return null
+    return PrismGlassParams(
+        enabled = true,
+        style = "hyperlight",
+        refraction = (renderEngine.refractionAmountDp / 48f).coerceIn(0f, 1.35f),
+        refractionHeightDp = renderEngine.refractionHeightDp,
+        depthEffect = if (renderEngine.depthEffect) 0.48f else 0f,
+        blurRadiusDp = renderEngine.blurRadiusDp,
+        chromatic = if (renderEngine.chromaticAberration) 0.14f else 0f,
+        saturation = renderEngine.saturation,
+        cornerRadiusDp = surface.cardCornerRadiusDp,
+        tint = tintWithAlpha(renderEngine.tintColor, renderEngine.tintAlpha),
+        directionalLight = renderEngine.directionalLight,
+    )
+}
+
+internal fun Modifier.prismThemeSurfaceGlass(
+    params: PrismGlassParams?,
+    customAgslSource: String? = null,
+    cornerRadiusOverrideDp: Float? = null,
+    shape: Shape = androidx.compose.foundation.shape.RoundedCornerShape(
+        (cornerRadiusOverrideDp ?: params?.cornerRadiusDp ?: 20f).dp
+    ),
+): Modifier = prismSurfaceGlass(
+    shape = shape,
+    params = params,
+    cornerRadiusOverrideDp = cornerRadiusOverrideDp,
+    customAgslSource = customAgslSource,
+)
+
 internal fun Modifier.prismSurfaceGlass(
     shape: Shape,
     params: PrismGlassParams?,
     cornerRadiusOverrideDp: Float? = null,
+    customAgslSource: String? = null,
 ): Modifier = composed {
     val hostView = LocalView.current
     if (params == null) {
@@ -635,8 +713,8 @@ internal fun Modifier.prismSurfaceGlass(
         }
     }
 
-    LaunchedEffect(hostView, params) {
-        PrismWindowRegionGlass.syncWindow(hostView, params)
+    LaunchedEffect(hostView, params, customAgslSource) {
+        PrismWindowRegionGlass.syncWindow(hostView, params, customAgslSource)
     }
 
     LaunchedEffect(glassVisible, drawableHolder) {
@@ -732,7 +810,7 @@ internal fun Modifier.prismSurfaceGlass(
                 val bd = drawableHolder.getOrCreate()
                 if (bd != null) {
                     if (!PrismWindowRegionGlass.isBound(hostView)) {
-                        PrismWindowRegionGlass.syncWindow(hostView, params)
+                        PrismWindowRegionGlass.syncWindow(hostView, params, customAgslSource)
                     }
                     val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
                     val rPx = resolveRadiusPx(w, h)
@@ -811,7 +889,7 @@ object PrismNotificationGlass {
             cardHolders.getOrPut(view) {
                 val h = CardHolder()
                 val preDraw = ViewTreeObserver.OnPreDrawListener {
-                    if (!PrismGlassConfig.qsEnabled()) {
+                    if (!isEnabled()) {
                         if (h.activeInDisplayList || h.drawable != null) h.hide()
                         return@OnPreDrawListener true
                     }
@@ -883,11 +961,45 @@ object PrismNotificationGlass {
         return holder to bd
     }
 
-    @JvmStatic
-    fun isEnabled(): Boolean = PrismGlassConfig.qsEnabled()
+    private val metroBorderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+    }
+    private val metroStripePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
 
     @JvmStatic
-    fun cardAlphaScale(): Float = if (PrismGlassConfig.qsEnabled()) 0.36f else 1f
+    fun isEnabled(): Boolean =
+        PrismSystemTheme.notificationShade() != null || PrismGlassConfig.qsEnabled()
+
+    @JvmStatic
+    fun cardAlphaScale(): Float {
+        val themeNs = PrismSystemTheme.notificationShade()
+        if (themeNs != null) {
+            return when (themeNs.style) {
+                "metro_flat" -> themeNs.cardAlphaScale.coerceIn(0.82f, 1f)
+                "coloros_glass" -> themeNs.cardAlphaScale.coerceIn(0.14f, 0.65f)
+                else -> themeNs.cardAlphaScale
+            }
+        }
+        return if (PrismGlassConfig.qsEnabled()) 0.36f else 1f
+    }
+
+    /**
+     * Allows a declarative Prism Notification Shade theme to override card corner radii
+     * (e.g. 0dp razor-sharp corners for `win10-metro-qs`, 24dp pill-rounded corners for
+     * `coloros-liquid-glass`).
+     */
+    @JvmStatic
+    fun overrideCornerRadii(radii: FloatArray?, density: Float) {
+        if (radii == null || radii.size < 8) return
+        val themeNs = PrismSystemTheme.notificationShade() ?: return
+        val targetDp = themeNs.cornerRadiusDp ?: return
+        val px = (targetDp * density).coerceAtLeast(0f)
+        for (i in 0 until 8) {
+            radii[i] = px
+        }
+    }
 
     @JvmStatic
     fun hideCardGlass(view: View) {
@@ -901,8 +1013,82 @@ object PrismNotificationGlass {
         bounds: Rect?,
         cornerRadii: FloatArray?,
     ) {
-        val params = PrismGlassConfig.paramsForQs()
-        if (params == null || bounds == null || bounds.isEmpty) {
+        val themeNs = PrismSystemTheme.notificationShade()
+        if (bounds == null || bounds.isEmpty) {
+            hideCardGlass(view)
+            view.setBackdropRenderEffect(null)
+            return
+        }
+
+        // Pure Metro 0-blur notification card: zero BlurRegions, sharp hairline + accent stripe.
+        if (themeNs != null && themeNs.style == "metro_flat") {
+            hideCardGlass(view)
+            view.setBackdropRenderEffect(null)
+            val effAlpha = effectiveViewAlpha(view)
+            if (effAlpha <= 0.02f) return
+            val density = view.resources.displayMetrics.density
+            if (themeNs.borderWidthDp > 0f) {
+                val bw = themeNs.borderWidthDp * density
+                metroBorderPaint.strokeWidth = bw
+                val baseBorder = themeNs.borderColor ?: 0x4DFFFFFF
+                metroBorderPaint.color = baseBorder
+                metroBorderPaint.alpha =
+                    (((baseBorder ushr 24) and 0xFF) * effAlpha).roundToInt().coerceIn(0, 255)
+                val half = bw * 0.5f
+                canvas.drawRect(
+                    bounds.left + half,
+                    bounds.top + half,
+                    bounds.right - half,
+                    bounds.bottom - half,
+                    metroBorderPaint,
+                )
+            }
+            if (themeNs.accentStripeWidthDp > 0f) {
+                val sw = themeNs.accentStripeWidthDp * density
+                val baseAccent = themeNs.accentColor ?: 0xFF0078D7.toInt()
+                metroStripePaint.color = baseAccent
+                metroStripePaint.alpha =
+                    (((baseAccent ushr 24) and 0xFF) * effAlpha).roundToInt().coerceIn(0, 255)
+                canvas.drawRect(
+                    bounds.left.toFloat(),
+                    bounds.top.toFloat(),
+                    bounds.left + sw,
+                    bounds.bottom.toFloat(),
+                    metroStripePaint,
+                )
+            }
+            return
+        }
+
+        val customShader = if (themeNs != null && themeNs.useRealSceneGlass) {
+            PrismSystemTheme.readShaderSource(themeNs.regionGlassShaderPath)
+                ?: PrismSystemTheme.qsPanel()?.renderEngine?.regionGlassShader?.let {
+                    PrismSystemTheme.readShaderSource(it)
+                }
+        } else {
+            null
+        }
+
+        val params = when {
+            themeNs != null && themeNs.useRealSceneGlass -> {
+                val re = PrismSystemTheme.qsPanel()?.renderEngine
+                PrismGlassParams(
+                    enabled = true,
+                    style = "hyperlight",
+                    refraction = ((re?.refractionAmountDp ?: 44f) / 48f).coerceIn(0f, 1.35f),
+                    refractionHeightDp = re?.refractionHeightDp ?: 22f,
+                    depthEffect = if (re?.depthEffect != false) 0.48f else 0f,
+                    blurRadiusDp = re?.blurRadiusDp ?: 26f,
+                    chromatic = if (re?.chromaticAberration != false) 0.14f else 0f,
+                    saturation = re?.saturation ?: 1.24f,
+                    cornerRadiusDp = themeNs.cornerRadiusDp ?: 24f,
+                    tint = tintWithAlpha(re?.tintColor, re?.tintAlpha ?: 0.22f),
+                    directionalLight = re?.directionalLight ?: 0.42f,
+                )
+            }
+            else -> PrismGlassConfig.paramsForQs()
+        }
+        if (params == null) {
             hideCardGlass(view)
             view.setBackdropRenderEffect(null)
             return
@@ -945,8 +1131,8 @@ object PrismNotificationGlass {
             br
         }
 
-        if (!PrismWindowRegionGlass.isBound(view)) {
-            PrismWindowRegionGlass.syncWindow(view, params)
+        if (!PrismWindowRegionGlass.isBound(view) || customShader != null) {
+            PrismWindowRegionGlass.syncWindow(view, params, customShader)
         }
         val (_, bd) = obtainCardBlur(view)
         if (bd != null) {
