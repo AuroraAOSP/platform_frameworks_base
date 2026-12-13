@@ -55,7 +55,7 @@ final class PrismIconRegistry {
     private static final String SAFE_MODE_FLAG = ROOT + "/safe_mode.flag";
     private static final String GENERATION_FILE = ROOT + "/generation.txt";
     private static final long REFRESH_INTERVAL_MS = 2000L;
-    private static final int CACHE_ENTRIES = 64;
+    private static final int CACHE_ENTRIES = 128;
 
     private static volatile boolean sActive;
     private static volatile Map<String, String> sMap = Collections.emptyMap();
@@ -65,9 +65,9 @@ final class PrismIconRegistry {
 
     private PrismIconRegistry() {}
 
-    /** Cheap gate for callers that want to skip lookups entirely. */
+    /** Cheap throttled gate for callers that want to skip lookups when no pack is staged. */
     static boolean isActive() {
-        return sActive;
+        return maybeRefresh();
     }
 
     /**
@@ -76,9 +76,6 @@ final class PrismIconRegistry {
      */
     @Nullable
     static Drawable load(@NonNull Resources res, int id) {
-        if (!sActive) {
-            return null;
-        }
         if (!maybeRefresh()) {
             return null;
         }
@@ -108,8 +105,8 @@ final class PrismIconRegistry {
     /** Re-reads the staged snapshot when the generation file changed. */
     private static boolean maybeRefresh() {
         final long now = SystemClock.uptimeMillis();
-        if (now - sLastCheck < REFRESH_INTERVAL_MS && sActive) {
-            return true;
+        if (sLastCheck != 0L && now - sLastCheck < REFRESH_INTERVAL_MS) {
+            return sActive;
         }
         sLastCheck = now;
         if (new File(SAFE_MODE_FLAG).exists()) {
@@ -117,8 +114,8 @@ final class PrismIconRegistry {
             return false;
         }
         final long generation = readGeneration();
-        if (generation == sGeneration && sActive) {
-            return true;
+        if (generation == sGeneration) {
+            return sActive;
         }
         sGeneration = generation;
         final Map<String, String> parsed = parseMap();

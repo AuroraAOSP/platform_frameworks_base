@@ -209,6 +209,7 @@ class ClockStyle @JvmOverloads constructor(
             // Attach the glass immediately; waiting for the next minute tick made the lock
             // clock glass appear only sometimes (and often never after wake).
             post { com.android.systemui.prism.PrismGlassSupport.attachToClock(this) }
+            post { com.android.systemui.prism.PrismClockReturnFlight.start(this) }
         }
         if (callbacksRegistered) return
 
@@ -463,6 +464,9 @@ class ClockStyle @JvmOverloads constructor(
         applyClockColors()
         applyClockScale()
         forceTimeUpdate()
+        if (!forHome) {
+            post { com.android.systemui.prism.PrismGlassSupport.attachToClock(this) }
+        }
     }
 
     fun onTimeChanged() {
@@ -975,7 +979,12 @@ class ClockStyle @JvmOverloads constructor(
         private val attached = ArrayList<ClockStyle>()
 
         @JvmStatic
-        fun showing(): ClockStyle? = attached.firstOrNull { it.isShown && it.clockView != null }
+        fun showing(): ClockStyle? = attached.firstOrNull {
+            it.isAttachedToWindow &&
+                it.clockView != null &&
+                (it.isShown ||
+                    com.android.systemui.prism.PrismGlassSupport.isHiddenByGlass(it))
+        }
 
         private val CLOCK_LAYOUTS = intArrayOf(
             0,

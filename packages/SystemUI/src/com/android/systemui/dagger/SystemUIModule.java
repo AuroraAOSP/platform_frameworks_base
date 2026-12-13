@@ -110,6 +110,8 @@ import com.android.systemui.personalcontext.dagger.PersonalContextModule;
 import com.android.systemui.personalcontext.dagger.PersonalContextModuleCompat;
 import com.android.systemui.plugins.BcSmartspaceConfigPlugin;
 import com.android.systemui.plugins.BcSmartspaceDataPlugin;
+import com.android.systemui.axdynamicbar.dagger.AxDynamicBarModule;
+import com.android.systemui.cutoutprogress.dagger.CutoutProgressModule;
 import com.android.systemui.privacy.PrivacyModule;
 import com.android.systemui.process.condition.SystemProcessCondition;
 import com.android.systemui.qs.FgsManagerController;
@@ -238,6 +240,7 @@ import javax.inject.Named;
         AppOpsModule.class,
         AssistModule.class,
         AuthenticationModule.class,
+        AxDynamicBarModule.class,
         BiometricsModule.class,
         BiometricsDomainLayerModule.class,
         BouncerInteractorModule.class,
@@ -255,6 +258,7 @@ import javax.inject.Named;
         ConfigurationControllerModule.class,
         ConnectivityModule.class,
         ControlsModule.class,
+        CutoutProgressModule.class,
         DemoModeModule.class,
         DesktopModule.class,
         DeviceEntryModule.class,

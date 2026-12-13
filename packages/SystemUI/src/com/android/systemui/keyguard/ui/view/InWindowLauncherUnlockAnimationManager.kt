@@ -31,6 +31,7 @@ import com.android.systemui.keyguard.shared.model.ClockSize
 import com.android.systemui.keyguard.ui.binder.InWindowLauncherAnimationViewBinder
 import com.android.systemui.keyguard.ui.viewmodel.InWindowLauncherAnimationViewModel
 import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.prism.PrismGlassSupport
 import com.android.systemui.shared.system.smartspace.ILauncherUnlockAnimationController
 import com.android.systemui.shared.system.smartspace.ISysuiUnlockAnimationController
 import com.android.systemui.shared.system.smartspace.SmartspaceState
@@ -156,7 +157,7 @@ constructor(
     }
 
     private fun handoff(view: View, fontHeight: Int): LockscreenClockFace.Handoff? {
-        if (!view.isAttachedToWindow || !view.isShown || view.width == 0) return null
+        if (!isVisiblyAttached(view) || view.width == 0 || view.height == 0) return null
         val origin = IntArray(2).also { view.getLocationOnScreen(it) }
         var scaleX = 1f
         var scaleY = 1f
@@ -176,12 +177,26 @@ constructor(
         return LockscreenClockFace.Handoff(bounds, fontHeight)
     }
 
+    private fun isVisiblyAttached(view: View): Boolean {
+        if (!view.isAttachedToWindow) return false
+        if (view.visibility != View.VISIBLE && !PrismGlassSupport.isHiddenByGlass(view)) {
+            return false
+        }
+        var p = view.parent
+        while (p is View) {
+            if (p.visibility != View.VISIBLE && !PrismGlassSupport.isHiddenByGlass(p)) return false
+            p = p.parent
+        }
+        return true
+    }
+
     private fun handOffClock() {
         val face = clockFace ?: return
         if (!face.cosUnlock) return
         ClockStyle.showing()?.let { customClock ->
             customClock.clockView?.let {
                 hideHandedOff(it)
+                PrismGlassSupport.hideClockGlassForHandoff()
                 handedOffCustomClock = customClock
                 return
             }
@@ -199,6 +214,10 @@ constructor(
     }
 
     private fun hideHandedOff(view: View) {
+        if (handedOffClock != null && handedOffClock !== view) {
+            handedOffClock?.alpha = handedOffAlpha
+            handedOffClock = null
+        }
         if (handedOffClock == null) handedOffAlpha = view.alpha
         view.alpha = 0f
         handedOffClock = view

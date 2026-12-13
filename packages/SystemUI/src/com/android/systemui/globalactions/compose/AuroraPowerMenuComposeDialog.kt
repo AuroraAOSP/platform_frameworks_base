@@ -252,6 +252,10 @@ class AuroraPowerMenuComposeDialog(
         val composeView = ComposeView(context).apply {
             setViewTreeLifecycleOwner(this@AuroraPowerMenuComposeDialog)
             setViewTreeSavedStateRegistryOwner(this@AuroraPowerMenuComposeDialog)
+            com.android.systemui.prism.PrismWindowRegionGlass.attachAutoSync(this) {
+                if (AuroraPowerMenuConfig.useGlass(context)) AuroraPowerMenuConfig.resolveGlassParams(context)
+                else null
+            }
             setContent {
                 AuroraPowerMenuTheme {
                     AuroraPowerMenuScreen(
@@ -433,7 +437,7 @@ private fun AuroraPowerMenuScreen(
                 AuroraPowerMenuConfig.STYLE_PRISM_GLASS ->
                     if (glassParams != null) {
                         Modifier
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.48f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.18f))
                             .prismSurfaceGlass(
                                 shape = containerShape,
                                 params = glassParams,
@@ -809,7 +813,7 @@ private fun DraggablePowerGrid(
                                 AuroraPowerMenuConfig.STYLE_PRISM_GLASS ->
                                     if (glassParams != null) {
                                         Modifier
-                                            .background(baseTileBg.copy(alpha = 0.56f))
+                                            .background(baseTileBg.copy(alpha = 0.26f))
                                             .prismSurfaceGlass(
                                                 shape = tileShape,
                                                 params = glassParams,
@@ -1150,7 +1154,7 @@ private fun RestartOptionsContent(
                         .then(
                             if (visualStyle == AuroraPowerMenuConfig.STYLE_PRISM_GLASS && glassParams != null) {
                                 Modifier
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.24f))
                                     .prismSurfaceGlass(
                                         shape = itemShape,
                                         params = glassParams,

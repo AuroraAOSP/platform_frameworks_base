@@ -19,10 +19,16 @@ package com.android.systemui.statusbar.layout
 import android.annotation.Px
 import android.content.Context
 import android.content.res.Resources
+import android.database.ContentObserver
 import android.graphics.Insets
 import android.graphics.Point
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.LruCache
+import android.util.TypedValue
 import android.util.Pair
 import android.view.Display.DEFAULT_DISPLAY
 import android.view.DisplayCutout
@@ -164,10 +170,24 @@ constructor(
     private val nameSuffix = if (displayId == DEFAULT_DISPLAY) "" else displayId.toString()
     private val dumpableName = TAG + nameSuffix
     private val commandName = StatusBarInsetsCommand.NAME + nameSuffix
+    private val privacyDotPaddingObserver =
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                clearCachedInsets()
+            }
+        }
 
     override fun start() {
         configurationController.addCallback(this)
         dumpManager.registerNormalDumpable(dumpableName, this)
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_PRIVACY_DOT_PADDING_DP),
+                false,
+                privacyDotPaddingObserver,
+                UserHandle.USER_ALL,
+            )
+        }
         commandRegistry.registerCommand(commandName) {
             StatusBarInsetsCommand(
                 object : StatusBarInsetsCommand.Callback {
@@ -186,6 +206,7 @@ constructor(
         configurationController.removeCallback(this)
         dumpManager.unregisterDumpable(dumpableName)
         commandRegistry.unregisterCommand(commandName)
+        runCatching { context.contentResolver.unregisterContentObserver(privacyDotPaddingObserver) }
     }
 
     override fun addCallback(listener: StatusBarContentInsetsChangedListener) {
@@ -326,14 +347,33 @@ constructor(
                     R.dimen.status_bar_padding_without_rounded_corners
                 )
             }
+        val customPrivacyPaddingDp =
+            runCatching {
+                Settings.System.getIntForUser(
+                    context.contentResolver,
+                    Settings.System.STATUSBAR_PRIVACY_DOT_PADDING_DP,
+                    -1,
+                    UserHandle.USER_CURRENT,
+                )
+            }.getOrDefault(-1)
         val minDotPadding =
-            if (isPrivacyDotEnabled)
+            if (!isPrivacyDotEnabled) {
+                0
+            } else if (customPrivacyPaddingDp >= 0) {
+                TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP,
+                    customPrivacyPaddingDp.coerceIn(0, 32).toFloat(),
+                    rotatedResources.displayMetrics,
+                ).toInt()
+            } else {
                 rotatedResources.getDimensionPixelSize(R.dimen.ongoing_appops_dot_min_padding)
-            else 0
+            }
         val dotWidth =
-            if (isPrivacyDotEnabled)
+            if (!isPrivacyDotEnabled || customPrivacyPaddingDp == 0) {
+                0
+            } else {
                 rotatedResources.getDimensionPixelSize(R.dimen.ongoing_appops_dot_diameter)
-            else 0
+            }
 
         val minLeft: Int
         val minRight: Int

@@ -17,6 +17,7 @@
 #define LOG_TAG "Zygote"
 #define ATRACE_TAG ATRACE_TAG_DALVIK
 
+#include <dlfcn.h>
 #include "com_android_internal_os_Zygote.h"
 
 #include <android-base/file.h>
@@ -3138,6 +3139,18 @@ static void com_android_internal_os_Zygote_nativeAllowFilesOpenedByPreload(JNIEn
     gPreloadFdsExtracted = true;
 }
 
+static void com_android_internal_os_Zygote_nativeSetEnvHideMask(
+        JNIEnv* /* env */, jclass /* clazz */, jint mask) {
+    if (mask == 0) {
+        return;
+    }
+    using SetMaskFn = void (*)(uint32_t);
+    auto fn = reinterpret_cast<SetMaskFn>(dlsym(RTLD_DEFAULT, "aurora_env_hide_set_mask"));
+    if (fn != nullptr) {
+        fn(static_cast<uint32_t>(mask));
+    }
+}
+
 static const JNINativeMethod gMethods[] = {
         {"nativeForkAndSpecialize",
          "(II[II[[IILjava/lang/String;Ljava/lang/String;[I[IZLjava/lang/String;Ljava/lang/"
@@ -3190,6 +3203,8 @@ static const JNINativeMethod gMethods[] = {
          (void*)com_android_internal_os_Zygote_nativeMarkOpenedFilesBeforePreload},
         {"nativeAllowFilesOpenedByPreload", "()V",
          (void*)com_android_internal_os_Zygote_nativeAllowFilesOpenedByPreload},
+        {"nativeSetEnvHideMask", "(I)V",
+         (void*)com_android_internal_os_Zygote_nativeSetEnvHideMask},
 };
 
 int register_com_android_internal_os_Zygote(JNIEnv* env) {

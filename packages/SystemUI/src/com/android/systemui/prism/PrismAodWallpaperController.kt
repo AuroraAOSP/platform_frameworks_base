@@ -79,6 +79,7 @@ object PrismAodWallpaperController {
     @JvmStatic
     fun onDreamingStarted(context: Context?, machine: DozeMachine?) {
         cancelTimeout()
+        PrismAodOverlay.attach(context)
         if (context == null || machine == null) return
         activeContext = context.applicationContext
         if (!isEnabled(activeContext)) return
@@ -88,6 +89,7 @@ object PrismAodWallpaperController {
     @JvmStatic
     fun onDreamingStopped() {
         cancelTimeout()
+        PrismAodOverlay.detach()
         activeMachine = null
     }
 

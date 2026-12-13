@@ -26,6 +26,7 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.View;
@@ -48,6 +49,7 @@ import com.android.systemui.user.ui.viewmodel.StatusBarUserChipViewModel;
 import com.android.systemui.util.leak.RotationUtils;
 
 import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 
 public class PhoneStatusBarView extends FrameLayout {
@@ -73,6 +75,13 @@ public class PhoneStatusBarView extends FrameLayout {
     private float mFontScale;
     private StatusBarLongPressGestureDetector mStatusBarLongPressGestureDetector;
     private final Region mTouchableRegion = Region.obtain();
+
+    private int mStatusBarPaddingStart = 0;
+    private int mStatusBarPaddingTop = 0;
+    private int mStatusBarPaddingEnd = 0;
+    private int mIslandWidthPx = 0;
+    @Nullable
+    private BiPredicate<Float, Float> mIslandHitTest;
 
     /**
      * Draw this many pixels into the left/right side of the cutout to optimally use the space
@@ -277,8 +286,23 @@ public class PhoneStatusBarView extends FrameLayout {
         return mTouchEventHandler.onTouchEvent(event);
     }
 
+    public void setIslandWidth(int widthPx) {
+        int clamped = Math.max(0, widthPx);
+        if (mIslandWidthPx == clamped) return;
+        mIslandWidthPx = clamped;
+        updateCutoutLocation();
+        if (mCutoutSpace != null) mCutoutSpace.requestLayout();
+    }
+
+    public void setIslandHitTest(@Nullable BiPredicate<Float, Float> hitTest) {
+        mIslandHitTest = hitTest;
+    }
+
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (mIslandHitTest != null && mIslandHitTest.test(event.getX(), event.getY())) {
+            return false;
+        }
         return mTouchEventHandler != null
                 ? mTouchEventHandler.onInterceptTouchEvent(event)
                 : super.onInterceptTouchEvent(event);
@@ -313,14 +337,40 @@ public class PhoneStatusBarView extends FrameLayout {
         }
     }
 
+    void setExtraStatusBarPaddingDp(int startDp, int topDp, int endDp) {
+        final int startPx = convertToDip(startDp);
+        final int topPx = convertToDip(topDp);
+        final int endPx = convertToDip(endDp);
+        if (mStatusBarPaddingStart == startPx
+                && mStatusBarPaddingTop == topPx
+                && mStatusBarPaddingEnd == endPx) {
+            return;
+        }
+        mStatusBarPaddingStart = startPx;
+        mStatusBarPaddingTop = topPx;
+        mStatusBarPaddingEnd = endPx;
+        updatePaddings();
+    }
+
+    private int convertToDip(int padding) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                padding,
+                getResources().getDisplayMetrics()));
+    }
+
     private void updatePaddings() {
-        int statusBarPaddingStart = getResources().getDimensionPixelSize(
-                R.dimen.status_bar_padding_start);
+        int statusBarPaddingStart = Math.max(0, getResources().getDimensionPixelSize(
+                R.dimen.status_bar_padding_start) + mStatusBarPaddingStart);
+        int statusBarPaddingTop = Math.max(0, getResources().getDimensionPixelSize(
+                R.dimen.status_bar_padding_top) + mStatusBarPaddingTop);
+        int statusBarPaddingEnd = Math.max(0, getResources().getDimensionPixelSize(
+                R.dimen.status_bar_padding_end) + mStatusBarPaddingEnd);
 
         findViewById(R.id.status_bar_contents).setPaddingRelative(
                 statusBarPaddingStart,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top),
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end),
+                statusBarPaddingTop,
+                statusBarPaddingEnd,
                 0);
 
         findViewById(R.id.notification_lights_out)
@@ -366,7 +416,7 @@ public class PhoneStatusBarView extends FrameLayout {
 
         bounds.left = bounds.left + mCutoutSideNudge;
         bounds.right = bounds.right - mCutoutSideNudge;
-        lp.width = bounds.width();
+        lp.width = Math.max(bounds.width(), mIslandWidthPx);
         lp.height = bounds.height();
     }
 

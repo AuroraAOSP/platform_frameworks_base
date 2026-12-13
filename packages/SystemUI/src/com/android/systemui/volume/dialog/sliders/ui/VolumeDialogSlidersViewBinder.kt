@@ -147,23 +147,42 @@ constructor(
 
     private fun View.setIsBlurSupported(supported: Boolean) {
         val layers = (background as LayerDrawable)
-        (layers.getDrawable(0) as BackgroundBlurDrawable).setBlurRadius(
-            if (supported) {
+        val prismGlass = com.android.systemui.volume.VolumePanelStyle.resolveGlassParams(context)
+        val blurPx = if (supported) {
+            if (prismGlass != null) {
+                (prismGlass.blurRadiusDp.coerceAtLeast(8f) * resources.displayMetrics.density).toInt()
+            } else {
                 context.resources.getDimensionPixelSize(
                     R.dimen.volume_dialog_background_surface_blur_radius
                 )
-            } else {
-                0
             }
-        )
+        } else {
+            0
+        }
+        (layers.getDrawable(0) as BackgroundBlurDrawable).setBlurRadius(blurPx)
+        if (supported && prismGlass != null) {
+            com.android.systemui.prism.PrismWindowRegionGlass.syncWindow(this, prismGlass)
+        }
+        val darkMode = (context.resources.configuration.uiMode
+            and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val glassTint = prismGlass?.tint ?: if (darkMode) {
+            android.graphics.Color.argb(48, 22, 24, 30)
+        } else {
+            android.graphics.Color.argb(42, 255, 255, 255)
+        }
         (layers.getDrawable(1) as GradientDrawable).setColor(
-            context.getColor(
-                if (supported) {
-                    R.color.volume_dialog_view_background_blur
-                } else {
-                    R.color.volume_dialog_view_background_blur_fallback
-                }
-            )
+            if (supported && prismGlass != null) {
+                glassTint
+            } else {
+                context.getColor(
+                    if (supported) {
+                        R.color.volume_dialog_view_background_blur
+                    } else {
+                        R.color.volume_dialog_view_background_blur_fallback
+                    }
+                )
+            }
         )
     }
 

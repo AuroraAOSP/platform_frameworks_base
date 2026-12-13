@@ -96,6 +96,54 @@ object PrismSystemTheme {
         val accentColor: Int? = null,
     )
 
+    data class BatteryBar(
+        val enabled: Boolean? = null,
+        val thicknessDp: Int? = null,
+        val style: Int? = null,
+        val blendColor: Boolean? = null,
+        val blendColorReverse: Boolean? = null,
+        val useGradient: Boolean? = null,
+        val animate: Boolean? = null,
+        val color: Int? = null,
+        val chargingColor: Int? = null,
+        val lowColor: Int? = null,
+        val highColor: Int? = null,
+    )
+
+    data class CutoutRing(
+        val enabled: Boolean? = null,
+        val colorMode: Int? = null,
+        val ringColor: Int? = null,
+        val bgRingColor: Int? = null,
+        val opacity: Int? = null,
+        val strokeWidthDp10: Int? = null,
+        val glowEnabled: Boolean? = null,
+        val glowRadiusDp10: Int? = null,
+        val batteryRingEnabled: Boolean? = null,
+        val musicRingEnabled: Boolean? = null,
+    )
+
+    data class DynamicBar(
+        val enabled: Boolean? = null,
+        val cardStyle: Int? = null,
+        val useGlass: Boolean = true,
+        val haptics: Boolean? = null,
+        val chipMorph: Boolean? = null,
+        val centerIsland: Boolean? = null,
+        val accentColor: Int? = null,
+    )
+
+    data class AodGraphic(
+        val image: File? = null,
+        val frames: List<File> = emptyList(),
+        val frameDurationMs: Int = 50,
+        val loop: Boolean = false,
+        val clockDigits: Map<String, File> = emptyMap(),
+        val accentColor: Int? = null,
+        val imageSizeDp: Int = 240,
+        val positionYFraction: Float = 0.42f,
+    )
+
     /** Upper bound on how often the hot paths re-stat `generation.txt`. */
     private const val GENERATION_POLL_MS = 500L
 
@@ -108,6 +156,10 @@ object PrismSystemTheme {
     private var cachedSplashLayers: SplashLayers? = null
     private var cachedVolumePanel: VolumePanel? = null
     private var cachedPowerMenu: PowerMenu? = null
+    private var cachedBatteryBar: BatteryBar? = null
+    private var cachedCutoutRing: CutoutRing? = null
+    private var cachedDynamicBar: DynamicBar? = null
+    private var cachedAodGraphic: AodGraphic? = null
 
     /** True when a Prism snapshot is staged and no safety fallback is armed. */
     fun isActive(): Boolean = !safeModeFlag.exists() && generationFile.isFile
@@ -158,6 +210,30 @@ object PrismSystemTheme {
         return cachedPowerMenu
     }
 
+    @Synchronized
+    fun batteryBar(): BatteryBar? {
+        refreshIfNeeded()
+        return cachedBatteryBar
+    }
+
+    @Synchronized
+    fun cutoutRing(): CutoutRing? {
+        refreshIfNeeded()
+        return cachedCutoutRing
+    }
+
+    @Synchronized
+    fun dynamicBar(): DynamicBar? {
+        refreshIfNeeded()
+        return cachedDynamicBar
+    }
+
+    @Synchronized
+    fun aodGraphic(): AodGraphic? {
+        refreshIfNeeded()
+        return cachedAodGraphic
+    }
+
     private fun refreshIfNeeded() {
         val now = SystemClock.uptimeMillis()
         if (cachedGeneration != Long.MIN_VALUE && now - lastGenerationCheck < GENERATION_POLL_MS) {
@@ -173,6 +249,10 @@ object PrismSystemTheme {
         readMotion()
         cachedVolumePanel = readVolumePanel()
         cachedPowerMenu = readPowerMenu()
+        cachedBatteryBar = readBatteryBar()
+        cachedCutoutRing = readCutoutRing()
+        cachedDynamicBar = readDynamicBar()
+        cachedAodGraphic = readAodGraphic()
     }
 
     /** The bridge stores pack-relative paths; the staged file keeps only the basename. */
@@ -354,6 +434,100 @@ object PrismSystemTheme {
             cornerRadiusDp = root.optInt("cornerRadiusDp", 24).coerceIn(8, 36),
             dimAlpha = root.optDouble("dimAlpha", 0.42).toFloat().coerceIn(0f, 0.85f),
             accentColor = parseHexColor(if (root.isNull("accentColor")) null else root.optString("accentColor", null)),
+        )
+    }
+
+    private fun optNullableBoolean(root: JSONObject, key: String): Boolean? =
+        if (root.has(key) && !root.isNull(key)) root.optBoolean(key) else null
+
+    private fun optNullableInt(root: JSONObject, key: String, min: Int, max: Int): Int? =
+        if (root.has(key) && !root.isNull(key)) root.optInt(key).coerceIn(min, max) else null
+
+    private fun readBatteryBar(): BatteryBar? {
+        if (!isActive()) return null
+        val activeDir = File(ACTIVE)
+        val root = readJson(activeDir, "battery_bar.json")
+            ?: readJson(File(activeDir, "system"), "battery_bar.json")
+            ?: return null
+        return BatteryBar(
+            enabled = optNullableBoolean(root, "enabled"),
+            thicknessDp = optNullableInt(root, "thicknessDp", 1, 8),
+            style = optNullableInt(root, "style", 0, 2),
+            blendColor = optNullableBoolean(root, "blendColor"),
+            blendColorReverse = optNullableBoolean(root, "blendColorReverse"),
+            useGradient = optNullableBoolean(root, "useGradient"),
+            animate = optNullableBoolean(root, "animate"),
+            color = parseHexColor(if (root.isNull("color")) null else root.optString("color", null)),
+            chargingColor = parseHexColor(if (root.isNull("chargingColor")) null else root.optString("chargingColor", null)),
+            lowColor = parseHexColor(if (root.isNull("lowColor")) null else root.optString("lowColor", null)),
+            highColor = parseHexColor(if (root.isNull("highColor")) null else root.optString("highColor", null)),
+        )
+    }
+
+    private fun readCutoutRing(): CutoutRing? {
+        if (!isActive()) return null
+        val activeDir = File(ACTIVE)
+        val root = readJson(activeDir, "cutout_ring.json")
+            ?: readJson(File(activeDir, "system"), "cutout_ring.json")
+            ?: return null
+        return CutoutRing(
+            enabled = optNullableBoolean(root, "enabled"),
+            colorMode = optNullableInt(root, "colorMode", 0, 2),
+            ringColor = parseHexColor(if (root.isNull("ringColor")) null else root.optString("ringColor", null)),
+            bgRingColor = parseHexColor(if (root.isNull("bgRingColor")) null else root.optString("bgRingColor", null)),
+            opacity = optNullableInt(root, "opacity", 0, 100),
+            strokeWidthDp10 = optNullableInt(root, "strokeWidthDp10", 5, 80),
+            glowEnabled = optNullableBoolean(root, "glowEnabled"),
+            glowRadiusDp10 = optNullableInt(root, "glowRadiusDp10", 10, 150),
+            batteryRingEnabled = optNullableBoolean(root, "batteryRingEnabled"),
+            musicRingEnabled = optNullableBoolean(root, "musicRingEnabled"),
+        )
+    }
+
+    private fun readDynamicBar(): DynamicBar? {
+        if (!isActive()) return null
+        val activeDir = File(ACTIVE)
+        val root = readJson(activeDir, "dynamic_bar.json")
+            ?: readJson(File(activeDir, "system"), "dynamic_bar.json")
+            ?: return null
+        return DynamicBar(
+            enabled = optNullableBoolean(root, "enabled"),
+            cardStyle = optNullableInt(root, "cardStyle", 0, 3),
+            useGlass = root.optBoolean("useGlass", true),
+            haptics = optNullableBoolean(root, "haptics"),
+            chipMorph = optNullableBoolean(root, "chipMorph"),
+            centerIsland = optNullableBoolean(root, "centerIsland"),
+            accentColor = parseHexColor(if (root.isNull("accentColor")) null else root.optString("accentColor", null)),
+        )
+    }
+
+    private fun readAodGraphic(): AodGraphic? {
+        if (!isActive()) return null
+        val dir = File(ACTIVE, "aod")
+        val root = readJson(dir, "config.json") ?: return null
+        val frames =
+            root.optJSONArray("animationFrames")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i -> stagedFile(dir, arr.optString(i)) }
+            } ?: emptyList()
+        val image = stagedFile(dir, root.optString("image"))
+        val digits = linkedMapOf<String, File>()
+        root.optJSONObject("clockDigits")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                stagedFile(dir, obj.optString(k))?.let { digits[k] = it }
+            }
+        }
+        if (image == null && frames.isEmpty() && digits.isEmpty()) return null
+        return AodGraphic(
+            image = image,
+            frames = frames.take(60),
+            frameDurationMs = root.optInt("frameDurationMs", 50).coerceIn(24, 500),
+            loop = root.optBoolean("loop", false),
+            clockDigits = digits,
+            accentColor = parseHexColor(if (root.isNull("accentColor")) null else root.optString("accentColor", null)),
+            imageSizeDp = root.optInt("imageSizeDp", 240).coerceIn(96, 360),
+            positionYFraction = root.optDouble("positionYFraction", 0.42).toFloat().coerceIn(0.1f, 0.85f),
         )
     }
 }

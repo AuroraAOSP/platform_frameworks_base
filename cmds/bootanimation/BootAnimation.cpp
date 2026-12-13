@@ -73,6 +73,8 @@ namespace android {
 using ui::DisplayMode;
 
 static const char OEM_BOOTANIMATION_FILE[] = "/oem/media/bootanimation.zip";
+static const char PRISM_BOOTANIMATION_FILE[] = "/data/system/prism/active/bootanimation.zip";
+static const char PRISM_SAFE_MODE_FLAG[] = "/data/system/prism/safe_mode.flag";
 static const char PRODUCT_BOOTANIMATION_DIR[] = "/product/media/";
 static const char PRODUCT_BOOTANIMATION_DARK_FILE[] = "bootanimation-dark.zip";
 static const char PRODUCT_BOOTANIMATION_FILE[] = "bootanimation.zip";
@@ -666,10 +668,14 @@ void BootAnimation::findBootAnimationFile() {
     const std::string productBootanimationFile = PRODUCT_BOOTANIMATION_DIR +
         android::base::GetProperty("ro.product.bootanim.file", playDarkAnim ?
         PRODUCT_BOOTANIMATION_DARK_FILE : PRODUCT_BOOTANIMATION_FILE);
-    static const std::vector<std::string> bootFiles = {
-        APEX_BOOTANIMATION_FILE, productBootanimationFile,
-        OEM_BOOTANIMATION_FILE, SYSTEM_BOOTANIMATION_FILE
-    };
+    std::vector<std::string> bootFiles;
+    if (access(PRISM_SAFE_MODE_FLAG, F_OK) != 0) {
+        bootFiles.push_back(PRISM_BOOTANIMATION_FILE);
+    }
+    bootFiles.push_back(APEX_BOOTANIMATION_FILE);
+    bootFiles.push_back(productBootanimationFile);
+    bootFiles.push_back(OEM_BOOTANIMATION_FILE);
+    bootFiles.push_back(SYSTEM_BOOTANIMATION_FILE);
     static const std::vector<std::string> shutdownFiles = {
         PRODUCT_SHUTDOWNANIMATION_FILE, OEM_SHUTDOWNANIMATION_FILE, SYSTEM_SHUTDOWNANIMATION_FILE, ""
     };

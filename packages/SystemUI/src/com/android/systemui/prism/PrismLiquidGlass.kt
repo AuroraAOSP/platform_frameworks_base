@@ -74,10 +74,12 @@ internal data class PrismGlassParams(
     val lock: Boolean = true,
     val volumePanel: Boolean = true,
     val powerMenu: Boolean = true,
+    val dynamicBar: Boolean = true,
     val qsOverride: SurfaceOverride? = null,
     val lockClockOverride: SurfaceOverride? = null,
     val volumePanelOverride: SurfaceOverride? = null,
     val powerMenuOverride: SurfaceOverride? = null,
+    val dynamicBarOverride: SurfaceOverride? = null,
 ) {
     val isHyperLight: Boolean
         get() = style.equals("hyperlight", ignoreCase = true)
@@ -217,6 +219,12 @@ internal object PrismGlassConfig {
         return base.resolved(base.powerMenuOverride)
     }
 
+    fun paramsForDynamicBar(): PrismGlassParams? {
+        val base = params() ?: return null
+        if (!base.enabled || !base.dynamicBar) return null
+        return base.resolved(base.dynamicBarOverride)
+    }
+
     fun qsEnabled(): Boolean = paramsForQs() != null
 
     fun lockEnabled(): Boolean = paramsForLockClock() != null
@@ -224,6 +232,8 @@ internal object PrismGlassConfig {
     fun volumePanelEnabled(): Boolean = paramsForVolumePanel() != null
 
     fun powerMenuEnabled(): Boolean = paramsForPowerMenu() != null
+
+    fun dynamicBarEnabled(): Boolean = paramsForDynamicBar() != null
 
     fun registerListener(listener: () -> Unit) {
         synchronized(listeners) { listeners.add(listener) }
@@ -272,10 +282,12 @@ internal object PrismGlassConfig {
         lock = json.optBoolean("lock", true),
         volumePanel = json.optBoolean("volumePanel", true),
         powerMenu = json.optBoolean("powerMenu", true),
+        dynamicBar = json.optBoolean("dynamicBar", true),
         qsOverride = parseOverride(json.optJSONObject("qsOverride")),
         lockClockOverride = parseOverride(json.optJSONObject("lockClockOverride")),
         volumePanelOverride = parseOverride(json.optJSONObject("volumePanelOverride")),
         powerMenuOverride = parseOverride(json.optJSONObject("powerMenuOverride")),
+        dynamicBarOverride = parseOverride(json.optJSONObject("dynamicBarOverride")),
     )
 
     private fun parseOverride(obj: JSONObject?): PrismGlassParams.SurfaceOverride? {
@@ -1464,6 +1476,10 @@ object PrismGlassSupport {
         private set
 
     fun isHiddenByGlass(view: View): Boolean = activeGlyph.isHostHidden(view)
+
+    fun hideClockGlassForHandoff() {
+        activeGlyph.hideLayerOnly()
+    }
 
     fun setLockscreenAlpha(alpha: Float) {
         val clamped = alpha.coerceIn(0f, 1f)

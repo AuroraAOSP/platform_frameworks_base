@@ -42,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -57,7 +58,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -129,6 +132,8 @@ import dagger.Lazy
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
+import com.android.systemui.prism.LocalSystemUiGlassOccluder
+import com.android.systemui.prism.LocalSystemUiGlassVisible
 import org.uwuaosp.systemui.qsstyle.QsBrightnessSettings
 import org.uwuaosp.systemui.qsstyle.rememberQsBrightnessSettings
 
@@ -319,6 +324,7 @@ private fun ContentScope.SingleShade(
     val tileStyle by qsContainerViewModel.brightnessSliderViewModel.tileStyleFlow.collectAsState()
     val circular = tileStyle.isCircular
     val brightnessSettings = rememberQsBrightnessSettings()
+    var notifScrimBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val notificationStackPadding = dimensionResource(id = R.dimen.notification_side_paddings_single)
 
     val systemBarsPadding = WindowInsets.systemBars.asPaddingValues()
@@ -387,6 +393,14 @@ private fun ContentScope.SingleShade(
                 val qqsLayoutPaddingBottom = 16.dp
                 val qsHorizontalMargin =
                     shadeHorizontalPadding + dimensionResource(id = R.dimen.qs_horizontal_margin)
+                val shadeGlassVisible =
+                    layoutState.currentScene == Scenes.Shade ||
+                        layoutState.isTransitioning(from = Scenes.Shade) ||
+                        layoutState.isTransitioning(to = Scenes.Shade)
+                CompositionLocalProvider(
+                    LocalSystemUiGlassVisible provides shadeGlassVisible,
+                    LocalSystemUiGlassOccluder provides { notifScrimBounds },
+                ) {
                 MediaAndQqsLayout(
                     modifier =
                         Modifier.element(QuickSettings.Elements.QuickQuickSettingsAndMedia)
@@ -475,6 +489,7 @@ private fun ContentScope.SingleShade(
                             {}
                         },
                 )
+                }
             },
             scrollableScrim = { onContentHeightChanged, isScrimAtRest ->
                 NestedScrollingNotificationPanel(
@@ -493,7 +508,13 @@ private fun ContentScope.SingleShade(
                     scrollingContentOverscrollEffect = scrollingContentOverscrollEffect,
                     shortContentOverscrollEffect = shortContentOverscrollEffect,
                     onEmptySpaceClick = onEmptySpaceClick,
-                    modifier = Modifier.padding(horizontal = shadeHorizontalPadding),
+                    modifier =
+                        Modifier.onGloballyPositioned { coords ->
+                            notifScrimBounds = if (coords.isAttached) {
+                                coords.boundsInWindow(clipBounds = true)
+                            } else null
+                        }
+                            .padding(horizontal = shadeHorizontalPadding),
                     onStackHeightChanged = onContentHeightChanged,
                     allowSwipeToExpandChildren = isScrimAtRest,
                 )

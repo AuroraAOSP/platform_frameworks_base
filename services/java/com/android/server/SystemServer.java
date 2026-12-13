@@ -2929,6 +2929,12 @@ public final class SystemServer implements Dumpable {
             t.traceBegin("AttestationService");
             mSystemServiceManager.startService(AttestationService.class);
             t.traceEnd();
+
+            // AuroraAOSP: EnvHidePolicyService (Zygote bitmask policy)
+            t.traceBegin("EnvHidePolicyService");
+            mSystemServiceManager.startService(
+                    com.android.server.envhide.EnvHidePolicyService.class);
+            t.traceEnd();
         }
 
         t.traceBegin("AppDataBackupService");

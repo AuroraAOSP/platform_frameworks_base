@@ -61,27 +61,75 @@ class AuroraKeyFeedbackOverlay(
 ) {
     private var overlayView: EdgeFeedbackView? = null
     private var attached = false
+    private var isKeyHeld = false
+    private var lastConfig = AuroraKeyVisualConfig()
+    private var lastPos = AuroraKeyVisualConfig.KeyPosition()
+    private var detachRetryCount = 0
+
     private val autoHideRunnable = Runnable { detachIfIdle() }
+    private val autoReleaseRunnable = Runnable {
+        isKeyHeld = false
+        val view = overlayView ?: return@Runnable
+        view.releaseOut(lastConfig)
+        detachRetryCount = 0
+        mainHandler.removeCallbacks(autoHideRunnable)
+        mainHandler.postDelayed(autoHideRunnable, DETACH_DELAY_MS)
+    }
+    private val holdSettleRunnable = Runnable {
+        val view = overlayView ?: return@Runnable
+        if (isKeyHeld) {
+            view.pressIn(lastPos, lastConfig, boost = 1.0f)
+        } else {
+            view.releaseOut(lastConfig)
+            detachRetryCount = 0
+            mainHandler.removeCallbacks(autoHideRunnable)
+            mainHandler.postDelayed(autoHideRunnable, DETACH_DELAY_MS)
+        }
+    }
 
     fun onKeyPhase(keyCode: Int, phase: String, config: AuroraKeyVisualConfig) {
         if (!config.enabled || config.triggerMode == "off") {
-            detachImmediate()
+            mainHandler.post { detachImmediate() }
             return
         }
         mainHandler.post {
             val view = ensureAttached() ?: return@post
             val pos = config.positionFor(keyCode)
+            lastConfig = config
+            lastPos = pos
             when (phase) {
                 "down" -> {
+                    isKeyHeld = true
+                    detachRetryCount = 0
                     mainHandler.removeCallbacks(autoHideRunnable)
+                    mainHandler.removeCallbacks(autoReleaseRunnable)
+                    mainHandler.removeCallbacks(holdSettleRunnable)
                     view.pressIn(pos, config, boost = 1.0f)
+                    // Safety release in case ACTION_UP is ever dropped or missed (e.g. screen off).
+                    mainHandler.postDelayed(autoReleaseRunnable, MAX_HOLD_SAFETY_MS)
                 }
                 "trigger", "repeat" -> {
+                    detachRetryCount = 0
                     mainHandler.removeCallbacks(autoHideRunnable)
+                    mainHandler.removeCallbacks(autoReleaseRunnable)
+                    mainHandler.removeCallbacks(holdSettleRunnable)
                     view.pulseTrigger(pos, config)
-                    mainHandler.postDelayed(autoHideRunnable, AUTO_RELEASE_MS)
+                    if (isKeyHeld) {
+                        // Long-press / repeat while finger is still down: settle back to held depth,
+                        // and keep safety timeout armed.
+                        mainHandler.postDelayed(holdSettleRunnable, TRIGGER_RELEASE_MS)
+                        mainHandler.postDelayed(autoReleaseRunnable, MAX_HOLD_SAFETY_MS)
+                    } else {
+                        // Short / double / triple / chord / test rule fired after UP:
+                        // must actively releaseOut() instead of waiting idle forever.
+                        mainHandler.postDelayed(autoReleaseRunnable, TRIGGER_RELEASE_MS)
+                    }
                 }
                 "up" -> {
+                    isKeyHeld = false
+                    detachRetryCount = 0
+                    mainHandler.removeCallbacks(autoReleaseRunnable)
+                    mainHandler.removeCallbacks(holdSettleRunnable)
                     view.releaseOut(config)
                     mainHandler.removeCallbacks(autoHideRunnable)
                     mainHandler.postDelayed(autoHideRunnable, DETACH_DELAY_MS)
@@ -94,19 +142,27 @@ class AuroraKeyFeedbackOverlay(
         mainHandler.post {
             val view = ensureAttached() ?: return@post
             val pos = config.positionFor(keyCode)
+            isKeyHeld = false
+            lastConfig = config
+            lastPos = pos
+            detachRetryCount = 0
             mainHandler.removeCallbacks(autoHideRunnable)
+            mainHandler.removeCallbacks(autoReleaseRunnable)
+            mainHandler.removeCallbacks(holdSettleRunnable)
             view.pressIn(pos, config, boost = 1.0f)
-            mainHandler.postDelayed({
-                view.releaseOut(config)
-                mainHandler.postDelayed(autoHideRunnable, DETACH_DELAY_MS)
-            }, PREVIEW_HOLD_MS)
+            mainHandler.postDelayed(autoReleaseRunnable, PREVIEW_HOLD_MS)
         }
     }
 
     fun detachImmediate() {
+        isKeyHeld = false
+        detachRetryCount = 0
         mainHandler.removeCallbacks(autoHideRunnable)
+        mainHandler.removeCallbacks(autoReleaseRunnable)
+        mainHandler.removeCallbacks(holdSettleRunnable)
         val view = overlayView ?: return
         overlayView = null
+        view.onReleasedCallback = null
         view.cancelAnimations()
         view.releasePrismLens()
         if (attached) {
@@ -119,14 +175,28 @@ class AuroraKeyFeedbackOverlay(
         val view = overlayView ?: return
         if (view.isIdle) {
             detachImmediate()
+        } else if (!isKeyHeld && detachRetryCount >= MAX_DETACH_RETRIES) {
+            // Hard fallback: never stay stuck on screen if spring/vsync was throttled.
+            detachImmediate()
         } else {
+            detachRetryCount++
+            if (!isKeyHeld && view.targetProgress > 0.005f) {
+                view.releaseOut(lastConfig)
+            }
             mainHandler.postDelayed(autoHideRunnable, DETACH_DELAY_MS)
         }
     }
 
     private fun ensureAttached(): EdgeFeedbackView? {
         overlayView?.let { return it }
-        val view = EdgeFeedbackView(context)
+        val view = EdgeFeedbackView(context).apply {
+            onReleasedCallback = {
+                if (!isKeyHeld) {
+                    mainHandler.removeCallbacks(autoHideRunnable)
+                    mainHandler.post { detachIfIdle() }
+                }
+            }
+        }
         val lp = WindowManager.LayoutParams().apply {
             width = WindowManager.LayoutParams.MATCH_PARENT
             height = WindowManager.LayoutParams.MATCH_PARENT
@@ -161,6 +231,9 @@ class AuroraKeyFeedbackOverlay(
         private val progressHolder = FloatValueHolder(0f)
         private var springAnim: SpringAnimation? = null
         private var progress = 0f
+        var targetProgress: Float = 0f
+            private set
+        var onReleasedCallback: (() -> Unit)? = null
 
         private val path = Path()
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -238,6 +311,7 @@ class AuroraKeyFeedbackOverlay(
 
         private fun animateTo(target: Float, stiffness: Float, damping: Float) {
             springAnim?.cancel()
+            targetProgress = target
             progressHolder.value = progress
             val force = SpringForce(target).apply {
                 this.stiffness = stiffness.coerceIn(120f, 1600f)
@@ -249,6 +323,14 @@ class AuroraKeyFeedbackOverlay(
                 addUpdateListener { _, value, _ ->
                     progress = value.coerceAtLeast(0f)
                     invalidate()
+                }
+                addEndListener { _, canceled, _, _ ->
+                    if (!canceled && target <= 0.005f) {
+                        progress = 0f
+                        hidePrismLens()
+                        invalidate()
+                        onReleasedCallback?.invoke()
+                    }
                 }
                 start()
             }
@@ -586,7 +668,9 @@ class AuroraKeyFeedbackOverlay(
     companion object {
         private const val TAG = "AuroraKeyFeedbackOverlay"
         private const val DETACH_DELAY_MS = 450L
-        private const val AUTO_RELEASE_MS = 900L
+        private const val TRIGGER_RELEASE_MS = 220L
+        private const val MAX_HOLD_SAFETY_MS = 3500L
+        private const val MAX_DETACH_RETRIES = 4
         private const val PREVIEW_HOLD_MS = 380L
 
         // Real-scene SAMPLE_BEHIND optical refraction shader for SurfaceControl.setPostProcess

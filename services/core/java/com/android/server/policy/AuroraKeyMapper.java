@@ -440,11 +440,16 @@ final class AuroraKeyMapper {
     }
 
     private void cancelLongOnly() {
+        final int prevDown = mDownKey;
         mHandler.removeCallbacks(mLongAction);
         mHandler.removeCallbacks(mRepeatAction);
         mDownKey = KeyEvent.KEYCODE_UNKNOWN;
         mLongFired = false;
         mActiveLongRule = null;
+        if (prevDown != KeyEvent.KEYCODE_UNKNOWN && mFeedbackEnabled
+                && !"all".equals(mFeedbackTriggerMode)) {
+            sendFeedback(prevDown, "up", "", false, "");
+        }
     }
 
     private void cancelSingleKeyState() {
@@ -571,7 +576,7 @@ final class AuroraKeyMapper {
     private String getTopForegroundPackage() {
         try {
             List<ActivityManager.RunningTaskInfo> tasks =
-                    ActivityTaskManager.getService().getTasks(1);
+                    ActivityTaskManager.getService().getTasks(1, false, false, 0);
             if (tasks != null && !tasks.isEmpty()) {
                 ComponentName top = tasks.get(0).topActivity;
                 if (top != null) {
@@ -710,7 +715,7 @@ final class AuroraKeyMapper {
     private void switchToLastApp() {
         try {
             List<ActivityManager.RunningTaskInfo> tasks =
-                    ActivityTaskManager.getService().getTasks(2);
+                    ActivityTaskManager.getService().getTasks(2, false, false, 0);
             if (tasks != null && tasks.size() >= 2) {
                 ActivityManager am = mContext.getSystemService(ActivityManager.class);
                 if (am != null) {
@@ -740,7 +745,7 @@ final class AuroraKeyMapper {
     private void launchTopAppInFreeform() {
         try {
             List<ActivityManager.RunningTaskInfo> tasks =
-                    ActivityTaskManager.getService().getTasks(1);
+                    ActivityTaskManager.getService().getTasks(1, false, false, 0);
             if (tasks == null || tasks.isEmpty()) return;
             Intent baseIntent = tasks.get(0).baseIntent;
             if (baseIntent == null) return;

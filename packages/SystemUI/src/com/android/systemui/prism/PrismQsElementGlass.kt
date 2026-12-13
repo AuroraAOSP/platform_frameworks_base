@@ -784,8 +784,13 @@ object PrismNotificationGlass {
         var drawable: BackgroundBlurDrawable? = null,
         var viewRoot: android.view.ViewRootImpl? = null,
         var attachListener: View.OnAttachStateChangeListener? = null,
+        var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null,
+        var activeInDisplayList: Boolean = false,
+        var lastAlpha: Float = 0f,
     ) {
         fun hide() {
+            activeInDisplayList = false
+            lastAlpha = 0f
             drawable?.let {
                 it.setBlurRadius(0)
                 it.setVisible(false, false)
@@ -801,27 +806,70 @@ object PrismNotificationGlass {
             RuntimeShader(KYANT_HIGHLIGHT_BORDER_SHADER).also { cachedBorderShader = it }
         }.getOrNull()
 
-    private fun obtainCardBlur(view: View): BackgroundBlurDrawable? {
-        val vr = view.viewRootImpl ?: return null
-        val holder = synchronized(cardHolders) {
+    private fun ensureHolder(view: View): CardHolder {
+        return synchronized(cardHolders) {
             cardHolders.getOrPut(view) {
                 val h = CardHolder()
+                val preDraw = ViewTreeObserver.OnPreDrawListener {
+                    if (!PrismGlassConfig.qsEnabled()) {
+                        if (h.activeInDisplayList || h.drawable != null) h.hide()
+                        return@OnPreDrawListener true
+                    }
+                    val effAlpha = effectiveViewAlpha(view)
+                    val vis = effAlpha > 0.02f &&
+                        view.isShown &&
+                        view.width > 4 &&
+                        view.height > 4 &&
+                        view.getGlobalVisibleRect(visRect) &&
+                        !visRect.isEmpty
+                    if (vis) {
+                        if (!h.activeInDisplayList) {
+                            // Row became visible via RenderNode alpha/translation animation (e.g.
+                            // expanding a grouped/stacked notification) without invalidating
+                            // NotificationBackgroundView. Force a redraw so BackgroundBlurDrawable
+                            // is recorded into the DisplayList immediately without needing a touch.
+                            view.invalidate()
+                        } else if (kotlin.math.abs(effAlpha - h.lastAlpha) > 0.03f) {
+                            h.lastAlpha = effAlpha
+                            h.drawable?.alpha = (effAlpha * 255f).roundToInt().coerceIn(1, 255)
+                        }
+                    } else if (h.activeInDisplayList) {
+                        h.hide()
+                    }
+                    true
+                }
                 val l = object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {}
+                    override fun onViewAttachedToWindow(v: View) {
+                        runCatching { v.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                    }
                     override fun onViewDetachedFromWindow(v: View) {
+                        runCatching {
+                            if (v.viewTreeObserver.isAlive) {
+                                v.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                            }
+                        }
                         h.hide()
                         h.drawable = null
                         h.viewRoot = null
                     }
                 }
                 h.attachListener = l
+                h.preDrawListener = preDraw
                 view.addOnAttachStateChangeListener(l)
+                if (view.isAttachedToWindow) {
+                    runCatching { view.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                }
                 h
             }
         }
-        if (holder.drawable != null && holder.viewRoot === vr) return holder.drawable
+    }
+
+    private fun obtainCardBlur(view: View): Pair<CardHolder, BackgroundBlurDrawable?> {
+        val holder = ensureHolder(view)
+        val vr = view.viewRootImpl ?: return holder to null
+        if (holder.drawable != null && holder.viewRoot === vr) return holder to holder.drawable
         holder.hide()
-        return runCatching {
+        val bd = runCatching {
             vr.createBackgroundBlurDrawable().apply {
                 setColor(AndroidColor.TRANSPARENT)
                 setBlurRadius(0)
@@ -832,6 +880,7 @@ object PrismNotificationGlass {
             holder.drawable = it
             holder.viewRoot = vr
         }
+        return holder to bd
     }
 
     @JvmStatic
@@ -842,7 +891,7 @@ object PrismNotificationGlass {
 
     @JvmStatic
     fun hideCardGlass(view: View) {
-        synchronized(cardHolders) { cardHolders[view] }?.hide()
+        ensureHolder(view).hide()
     }
 
     @JvmStatic
@@ -858,9 +907,10 @@ object PrismNotificationGlass {
             view.setBackdropRenderEffect(null)
             return
         }
+        val holder = ensureHolder(view)
         val effAlpha = effectiveViewAlpha(view)
         if (effAlpha <= 0.02f || !view.getGlobalVisibleRect(visRect) || visRect.isEmpty) {
-            hideCardGlass(view)
+            holder.hide()
             return
         }
 
@@ -898,7 +948,7 @@ object PrismNotificationGlass {
         if (!PrismWindowRegionGlass.isBound(view)) {
             PrismWindowRegionGlass.syncWindow(view, params)
         }
-        val bd = obtainCardBlur(view)
+        val (_, bd) = obtainCardBlur(view)
         if (bd != null) {
             val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
             bd.setColor(AndroidColor.TRANSPARENT)
@@ -908,6 +958,8 @@ object PrismNotificationGlass {
             bd.alpha = (effAlpha * 255f).roundToInt().coerceIn(1, 255)
             bd.setVisible(true, false)
             bd.draw(canvas)
+            holder.activeInDisplayList = true
+            holder.lastAlpha = effAlpha
         }
 
         val strength = if (params.isHyperLight) params.directionalLight else params.edgeHighlight

@@ -197,7 +197,14 @@ class LockscreenContent(
             }
             clockFace.Overlay(
                 alpha = {
-                    min(viewModel.alpha, contentAlphaAnimatable.value) * (1f - covered())
+                    val c = covered()
+                    val a = min(viewModel.alpha, contentAlphaAnimatable.value)
+                    com.android.systemui.prism.PrismGlassSupport.setLockscreenVisibility(
+                        shadeCovered = c > 0.05f,
+                        isDozing = com.android.systemui.prism.PrismGlassSupport.isDozing,
+                        dozeAmount = com.android.systemui.prism.PrismGlassSupport.dozeAmount,
+                    )
+                    a * (1f - c)
                 },
                 unlocking = toGone,
             )

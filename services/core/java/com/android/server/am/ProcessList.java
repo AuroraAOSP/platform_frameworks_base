@@ -2665,6 +2665,20 @@ public final class ProcessList extends ProcessListInternal
                         new String[]{PROC_START_SEQ_IDENT + app.getStartSeq()});
             } else {
                 regularZygote = true;
+                final com.android.server.envhide.EnvHideInternal envHide =
+                        LocalServices.getService(
+                                com.android.server.envhide.EnvHideInternal.class);
+                final int envHideMask = envHide != null
+                        ? envHide.resolveHideFlagsForStart(
+                                new com.android.server.envhide.EnvHideInternal.StartRequest(
+                                        uid, userId, app.info.packageName, app.isolated,
+                                        app.isSdkSandbox, false, false))
+                        : 0;
+                final String[] extraArgs = envHideMask != 0
+                        ? new String[]{
+                                PROC_START_SEQ_IDENT + app.getStartSeq(),
+                                "aurora-env-hide-mask=" + envHideMask}
+                        : new String[]{PROC_START_SEQ_IDENT + app.getStartSeq()};
                 startResult = Process.start(entryPoint,
                         app.processName, uid, uid, gids, runtimeFlags, mountExternal,
                         app.info.targetSdkVersion, seInfo, requiredAbi, instructionSet,
@@ -2673,7 +2687,7 @@ public final class ProcessList extends ProcessListInternal
                         useDeliQueue, pkgDataInfoMap,
                         allowlistedAppDataInfoMap, bindMountAppsData, bindMountAppStorageDirs,
                         bindOverrideSysprops, app.getStartSeq(),
-                        new String[]{PROC_START_SEQ_IDENT + app.getStartSeq()});
+                        extraArgs);
                 // By now the process group should have been created by zygote.
                 app.mProcessGroupCreated = true;
             }

@@ -27,6 +27,7 @@ import com.android.app.animation.Interpolators
 import com.android.systemui.clock.ClockModernization
 import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.PerDisplaySingleton
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.android.batterybar.BatteryBarController
 import com.android.systemui.res.R
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.statusbar.chips.mediaprojection.domain.model.MediaProjectionStopDialogModel
@@ -77,6 +78,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         val clockView = view.requireViewById<View>(R.id.clock)
         val notificationIconsArea = view.requireViewById<View>(R.id.notification_icon_area)
         val networkTrafficView = view.requireViewById<View>(R.id.network_traffic_holder)
+        val batteryBar: BatteryBarController? = view.findViewById(R.id.battery_bar)
 
         // GONE because this shouldn't take space in the layout
         systemInfoView.hideInitially()
@@ -209,6 +211,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         } else {
                             networkTrafficView.adjustVisibility(baseVis)
                             systemInfoView.adjustVisibility(baseVis)
+                            batteryBar?.adjustVisibility(baseVis)
                         }
                     }
                 }

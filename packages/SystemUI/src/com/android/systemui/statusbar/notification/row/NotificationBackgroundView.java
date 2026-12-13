@@ -166,6 +166,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
             }
 
             canvas.restore();
+        } else {
+            PrismNotificationGlass.hideCardGlass(this);
         }
     }
 

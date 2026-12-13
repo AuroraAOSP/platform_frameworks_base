@@ -7665,6 +7665,92 @@ public final class Settings {
          * @param context App context.
          * @return true if the calling app can write to system settings, false otherwise
          */
+        /**
+         * Extra start padding for status bar contents in dp.
+         * @hide
+         */
+        @Readable
+        public static final String STATUSBAR_EXTRA_PADDING_START = "statusbar_extra_padding_start";
+
+        /**
+         * Extra top padding for status bar contents in dp.
+         * @hide
+         */
+        @Readable
+        public static final String STATUSBAR_EXTRA_PADDING_TOP = "statusbar_extra_padding_top";
+
+        /**
+         * Extra end padding for status bar contents in dp.
+         * @hide
+         */
+        @Readable
+        public static final String STATUSBAR_EXTRA_PADDING_END = "statusbar_extra_padding_end";
+
+        /**
+         * Custom privacy indicator reserved padding in dp (-1 = system default, 0 = disabled).
+         * @hide
+         */
+        @Readable
+        public static final String STATUSBAR_PRIVACY_DOT_PADDING_DP =
+                "statusbar_privacy_dot_padding_dp";
+
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR = "statusbar_battery_bar";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_COLOR = "statusbar_battery_bar_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_CHARGING_COLOR =
+                "statusbar_battery_bar_charging_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_BATTERY_LOW_COLOR =
+                "statusbar_battery_bar_battery_low_color_warning";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_THICKNESS =
+                "statusbar_battery_bar_thickness";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_STYLE = "statusbar_battery_bar_style";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_ANIMATE = "statusbar_battery_bar_animate";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_ANIMATE_COLOR =
+                "statusbar_battery_bar_animate_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_ENABLE_CHARGING_COLOR =
+                "statusbar_battery_bar_enable_charging_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_BLEND_COLOR =
+                "statusbar_battery_bar_blend_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_BLEND_COLOR_REVERSE =
+                "statusbar_battery_bar_blend_color_reverse";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_USE_GRADIENT_COLOR =
+                "statusbar_battery_bar_use_gradient_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_LOW_COLOR =
+                "statusbar_battery_bar_low_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_HIGH_COLOR =
+                "statusbar_battery_bar_high_color";
+        /** @hide */
+        @Readable
+        public static final String STATUSBAR_BATTERY_BAR_PRISM_SYNC =
+                "statusbar_battery_bar_prism_sync";
+
         public static boolean canWrite(Context context) {
             return isCallingPackageAllowedToWriteSettings(context, Process.myUid(),
                     context.getOpPackageName(), false);
@@ -15065,6 +15151,63 @@ public final class Settings {
         @FlaggedApi("com.android.server.notification.favorites_incoming_call_lights")
         public static final String LIGHT_ANIMATION_FAVORITE_CALLS_ENABLED =
                 "light_animation_favorite_calls_enabled";
+
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_ENABLED = "ax_dynamic_bar_enabled";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_KEYGUARD_ENABLED =
+                "ax_dynamic_bar_keyguard_enabled";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_KEYGUARD_BATTERY_CHIP_MODE =
+                "ax_dynamic_bar_keyguard_battery_chip_mode";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_HAPTICS = "ax_dynamic_bar_haptics";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_CHIP_MORPH = "ax_dynamic_bar_chip_morph";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_CENTER_ISLAND = "ax_dynamic_bar_center_island";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_CARD_STYLE = "ax_dynamic_bar_card_style";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_COMPACT_NOTIFICATIONS =
+                "ax_dynamic_bar_compact_notifications";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_EVENTS = "ax_dynamic_bar_events";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS = "ax_dynamic_bar_lyrics";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS_KEEP_SCREEN_ON =
+                "ax_dynamic_bar_lyrics_keep_screen_on";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS_LANGUAGE =
+                "ax_dynamic_bar_lyrics_language";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS_ONLINE_TRANSLATION =
+                "ax_dynamic_bar_lyrics_online_translation";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS_SOURCES =
+                "ax_dynamic_bar_lyrics_sources";
+        /** @hide */
+        @Readable
+        public static final String AX_DYNAMIC_BAR_LYRICS_TRANSLATE_TO =
+                "ax_dynamic_bar_lyrics_translate_to";
+        /** @hide */
+        @Readable
+        public static final String SHADE_COLOR_STYLE = "shade_color_style";
     }
 
     /**

@@ -59,6 +59,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -67,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.approachLayout
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -115,6 +118,7 @@ import com.android.systemui.Flags.notificationShadeBlur
 import com.android.systemui.brightness.ui.compose.BrightnessSliderContainer
 import com.android.systemui.brightness.ui.compose.ContainerColors
 import com.android.systemui.prism.LocalSystemUiGlassAlpha
+import com.android.systemui.prism.LocalSystemUiGlassClipBounds
 import com.android.systemui.prism.LocalSystemUiGlassVisible
 import com.android.systemui.compose.modifiers.sysUiResTagContainer
 import com.android.systemui.compose.modifiers.sysuiResTag
@@ -279,15 +283,22 @@ constructor(
     private fun Content(modifier: Modifier = Modifier) {
         PlatformTheme(isDarkTheme = if (notificationShadeBlur()) isSystemInDarkTheme() else true) {
             ProvideShortcutHelperIndication(interactionsConfig = interactionsConfig()) {
+                var qsClipAperture by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                 CompositionLocalProvider(
                     LocalSystemUiGlassVisible provides viewModel.isQsVisibleAndAnyShadeExpanded,
                     LocalSystemUiGlassAlpha provides {
                         if (viewModel.isQsVisibleAndAnyShadeExpanded) viewModel.viewAlpha else 0f
                     },
+                    LocalSystemUiGlassClipBounds provides { qsClipAperture },
                 ) {
                 Box(
                     modifier =
                         modifier
+                            .onGloballyPositioned { coords ->
+                                qsClipAperture = if (coords.isAttached) {
+                                    coords.boundsInWindow(clipBounds = true)
+                                } else null
+                            }
                             .layout { measurable, constraints ->
                                 measurable.measure(constraints).run {
                                     layout(width, height) {

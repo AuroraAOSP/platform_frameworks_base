@@ -53,6 +53,7 @@ import com.android.systemui.statusbar.policy.Clock
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.window.StatusBarWindowControllerStore
 import com.android.systemui.statusbar.window.StatusBarWindowStateController
+import com.android.systemui.tuner.TunerService
 import com.android.systemui.unfold.UNFOLD_STATUS_BAR
 import com.android.systemui.unfold.util.ScopedUnfoldTransitionProgressProvider
 import com.android.systemui.user.ui.viewmodel.StatusBarUserChipViewModel
@@ -92,7 +93,12 @@ private constructor(
     private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
     private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
     private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
-) : ViewController<PhoneStatusBarView>(view) {
+    private val tunerService: TunerService,
+) : ViewController<PhoneStatusBarView>(view), TunerService.Tunable {
+
+    private var extraStartDp = 0
+    private var extraTopDp = 0
+    private var extraEndDp = 0
 
     private lateinit var clock: Clock
     private lateinit var startSideContainer: View
@@ -205,6 +211,25 @@ private constructor(
         }
         progressProvider?.setReadyToHandleTransition(true)
         configurationController.addCallback(configurationListener)
+        tunerService.addTunable(
+            this,
+            STATUSBAR_EXTRA_PADDING_START,
+            STATUSBAR_EXTRA_PADDING_TOP,
+            STATUSBAR_EXTRA_PADDING_END,
+        )
+    }
+
+    override fun onTuningChanged(key: String?, newValue: String?) {
+        when (key) {
+            STATUSBAR_EXTRA_PADDING_START ->
+                extraStartDp = TunerService.parseInteger(newValue, 0)
+            STATUSBAR_EXTRA_PADDING_TOP ->
+                extraTopDp = TunerService.parseInteger(newValue, 0)
+            STATUSBAR_EXTRA_PADDING_END ->
+                extraEndDp = TunerService.parseInteger(newValue, 0)
+            else -> return
+        }
+        mView.setExtraStatusBarPaddingDp(extraStartDp, extraTopDp, extraEndDp)
     }
 
     private fun addCursorSupportToIconContainers() {
@@ -295,6 +320,7 @@ private constructor(
         endSideContainer.setOnHoverListener(null)
         progressProvider?.setReadyToHandleTransition(false)
         configurationController.removeCallback(configurationListener)
+        tunerService.removeTunable(this)
     }
 
     init {
@@ -500,6 +526,7 @@ private constructor(
         private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
         private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
         private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+        private val tunerService: TunerService,
     ) {
         fun create(view: PhoneStatusBarView): PhoneStatusBarViewController {
             return PhoneStatusBarViewController(
@@ -525,7 +552,17 @@ private constructor(
                 shadeExpansionTargetDisplayInteractor,
                 lazyShadeDisplaysRepository,
                 statusBarWindowControllerStore,
+                tunerService,
             )
         }
+    }
+
+    companion object {
+        private const val STATUSBAR_EXTRA_PADDING_START =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_START
+        private const val STATUSBAR_EXTRA_PADDING_TOP =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_TOP
+        private const val STATUSBAR_EXTRA_PADDING_END =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_END
     }
 }

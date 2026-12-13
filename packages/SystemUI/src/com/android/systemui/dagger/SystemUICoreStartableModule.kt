@@ -22,6 +22,10 @@ import com.android.systemui.LatencyTester
 import com.android.systemui.SliceBroadcastRelayHandler
 import com.android.systemui.accessibility.Magnification
 import com.android.systemui.aurora.burnincare.OledBurnInCareCoreStartable
+import com.android.systemui.aurora.keymapper.AuroraKeyFeedbackStartable
+import com.android.systemui.axdynamicbar.domain.AxDynamicBarChipsRefiner
+import com.android.systemui.axdynamicbar.ui.AxDynamicBarManager
+import com.android.systemui.statusbar.chips.ui.viewmodel.OngoingActivityChipsRefiner
 import com.android.systemui.back.domain.interactor.BackActionInteractor
 import com.android.systemui.biometrics.BiometricNotificationService
 import com.android.systemui.bouncer.domain.startable.BouncerStartable
@@ -68,6 +72,7 @@ import dagger.Binds
 import dagger.Module
 import dagger.multibindings.ClassKey
 import dagger.multibindings.IntoMap
+import dagger.multibindings.IntoSet
 import org.uwuaosp.systemui.music.MusicSuggestionStartable
 import org.uwuaosp.systemui.lyric.LyricDebugStartable
 import org.uwuaosp.systemui.sms.SmsCodeSuggestionStartable
@@ -387,9 +392,27 @@ abstract class SystemUICoreStartableModule {
     @ClassKey(PrismGlassStartable::class)
     abstract fun bindPrismGlassStartable(impl: PrismGlassStartable): CoreStartable
 
+    /** Inject into AxDynamicBarManager. */
+    @Binds
+    @IntoMap
+    @ClassKey(AxDynamicBarManager::class)
+    abstract fun bindAxDynamicBarManager(impl: AxDynamicBarManager): CoreStartable
+
+    @Binds
+    @IntoSet
+    abstract fun bindDynamicBarChipsRefiner(
+        impl: AxDynamicBarChipsRefiner
+    ): OngoingActivityChipsRefiner
+
     /** Inject into OledBurnInCareCoreStartable. */
     @Binds
     @IntoMap
     @ClassKey(OledBurnInCareCoreStartable::class)
     abstract fun bindOledBurnInCareCoreStartable(impl: OledBurnInCareCoreStartable): CoreStartable
+
+    /** Inject into AuroraKeyFeedbackStartable. */
+    @Binds
+    @IntoMap
+    @ClassKey(AuroraKeyFeedbackStartable::class)
+    abstract fun bindAuroraKeyFeedbackStartable(impl: AuroraKeyFeedbackStartable): CoreStartable
 }

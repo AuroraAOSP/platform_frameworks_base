@@ -126,6 +126,11 @@ constructor(
             true
         }
         val isCard = expansionInteractor.look?.cardLayout != null
+        // Bind Region Glass on ALL volume panel styles (including Default) as soon as the dialog
+        // window SurfaceControl becomes valid.
+        com.android.systemui.prism.PrismWindowRegionGlass.attachAutoSync(root) {
+            VolumePanelStyle.resolveGlassParams(root.context)
+        }
         animateVisibility(root, dialog, viewModel.dialogVisibilityModel, isCard)
 
         if (isCard) {
