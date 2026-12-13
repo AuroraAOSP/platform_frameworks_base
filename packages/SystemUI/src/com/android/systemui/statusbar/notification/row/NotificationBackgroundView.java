@@ -531,6 +531,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
         mCornerRadii[5] = bottomRoundness;
         mCornerRadii[6] = bottomRoundness;
         mCornerRadii[7] = bottomRoundness;
+        PrismNotificationGlass.overrideCornerRadii(
+                mCornerRadii, getResources().getDisplayMetrics().density);
         updateBackgroundRadii();
     }
 
