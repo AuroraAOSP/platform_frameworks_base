@@ -105,7 +105,39 @@ constructor(
         } else {
             setContentView(R.layout.volume_dialog_horizontal)
         }
-        requireViewById<View>(R.id.volume_dialog).repeatWhenAttached {
+        // AuroraOS: PixelMotionSuite v2.6 PortraitVolumePosition + Continuous Capsule Corners
+        val dialogRoot = requireViewById<View>(R.id.volume_dialog)
+        val density = context.resources.displayMetrics.density
+        if (isVolumeDialogVertical) {
+            val pv = com.android.systemui.prism.PrismSystemTheme.portraitVolume(context)
+            if (pv.enabled) {
+                if (pv.offsetDp != 0f) {
+                    dialogRoot.translationY = pv.offsetDp * density
+                }
+                if (pv.lengthDp > 0f) {
+                    findViewById<View>(R.id.volume_dialog_main_slider_container)?.let { sliderBox ->
+                        val targetPx = (pv.lengthDp * density).toInt()
+                        val lp = sliderBox.layoutParams
+                        if (lp is androidx.constraintlayout.widget.ConstraintLayout.LayoutParams) {
+                            lp.matchConstraintMaxHeight = targetPx
+                            sliderBox.layoutParams = lp
+                        } else if (lp != null) {
+                            lp.height = targetPx
+                            sliderBox.layoutParams = lp
+                        }
+                    }
+                }
+            }
+        }
+        val appCfg = com.android.systemui.prism.PrismSystemTheme.appearance(context)
+        if (appCfg.enabled && appCfg.continuousCorners && appCfg.applyToVolume) {
+            com.android.systemui.prism.PrismCapsulePath.applyOutline(
+                dialogRoot,
+                appCfg.cornerRadiusDp * density,
+                appCfg.smoothness,
+            )
+        }
+        dialogRoot.repeatWhenAttached {
             coroutineScopeTraced("[Volume]dialog") {
                 val component = componentFactory.create(this)
                 with(component.volumeDialogViewBinder()) {

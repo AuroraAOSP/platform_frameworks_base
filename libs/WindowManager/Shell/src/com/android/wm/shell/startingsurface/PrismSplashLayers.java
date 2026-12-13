@@ -19,6 +19,8 @@ import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -47,7 +49,10 @@ public final class PrismSplashLayers {
 
     private static final File SAFE_MODE_FLAG = new File("/data/system/prism/safe_mode.flag");
     private static final File GENERATION_FILE = new File("/data/system/prism/generation.txt");
+    private static final String SECURE_MOTION_JSON = "aurora_prism_motion_json";
     private static final File MOTION_FILE = new File("/data/system/prism/active/motion.json");
+    private static final File MOTION_FILE_ALT = new File("/data/system/prism/active/system/motion.json");
+    private static volatile String sLastOverrideRaw = "";
 
     public static final class ResolvedLayer {
         public final int backgroundColor;
@@ -148,7 +153,7 @@ public final class PrismSplashLayers {
     public static ResolvedLayer take(Context context, @Nullable ActivityInfo ai) {
         if (context == null || ai == null) return null;
         ensureRegistered(context);
-        Config cfg = readConfig();
+        Config cfg = readConfig(context);
         if (!cfg.enabled) return null;
         String key = new ComponentName(ai.packageName, ai.name).flattenToShortString();
         Entry entry;
@@ -176,25 +181,49 @@ public final class PrismSplashLayers {
         }
     }
 
-    private static Config readConfig() {
+    private static Config readConfig(@Nullable Context context) {
         long now = SystemClock.uptimeMillis();
         if (sLastCheck != 0L && now - sLastCheck < 500L) return sConfig;
         sLastCheck = now;
-        if (SAFE_MODE_FLAG.exists() || !GENERATION_FILE.isFile()) {
+        if (SAFE_MODE_FLAG.exists()) {
             sGeneration = Long.MIN_VALUE;
+            sLastOverrideRaw = "";
             sConfig = Config.DEFAULT;
             return sConfig;
         }
-        long gen = readLong(GENERATION_FILE);
-        if (gen == sGeneration) return sConfig;
+        long gen = GENERATION_FILE.isFile() ? readLong(GENERATION_FILE) : Long.MIN_VALUE;
+        String overrideRaw = "";
+        if (context != null) {
+            try {
+                String r = Settings.Secure.getString(
+                        context.getApplicationContext().getContentResolver(), SECURE_MOTION_JSON);
+                overrideRaw = r == null ? "" : r.trim();
+            } catch (Throwable ignored) {}
+        }
+        if (gen == sGeneration && TextUtils.equals(overrideRaw, sLastOverrideRaw)) return sConfig;
         sGeneration = gen;
-        if (!MOTION_FILE.isFile()) {
-            sConfig = Config.DEFAULT;
-            return sConfig;
-        }
+        sLastOverrideRaw = overrideRaw;
+        File srcFile = MOTION_FILE.isFile() ? MOTION_FILE
+                : (MOTION_FILE_ALT.isFile() ? MOTION_FILE_ALT : null);
         try {
-            String raw = readText(MOTION_FILE);
-            JSONObject sp = new JSONObject(raw).optJSONObject("splashLayers");
+            JSONObject sp = null;
+            if (srcFile != null) {
+                sp = new JSONObject(readText(srcFile)).optJSONObject("splashLayers");
+            }
+            if (!TextUtils.isEmpty(overrideRaw)) {
+                JSONObject userSp = new JSONObject(overrideRaw).optJSONObject("splashLayers");
+                if (userSp != null) {
+                    if (sp == null) {
+                        sp = userSp;
+                    } else {
+                        Iterator<String> keys = userSp.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            sp.put(k, userSp.get(k));
+                        }
+                    }
+                }
+            }
             if (sp == null) {
                 sConfig = Config.DEFAULT;
                 return sConfig;
