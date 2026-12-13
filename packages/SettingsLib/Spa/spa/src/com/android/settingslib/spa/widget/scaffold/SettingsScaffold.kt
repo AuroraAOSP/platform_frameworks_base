@@ -36,7 +36,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.android.settingslib.spa.framework.compose.getActivity
 import com.android.settingslib.spa.framework.compose.horizontalValues
 import com.android.settingslib.spa.framework.compose.verticalValues
+import androidx.compose.ui.unit.dp
+import com.android.settingslib.spa.framework.compose.LocalNavController
 import com.android.settingslib.spa.framework.theme.SettingsTheme
+import com.android.settingslib.spa.framework.theme.tryDelegateSpaScaffoldToPrism
+import org.prismengine.core.NodeLabel
+import org.prismengine.core.PrismNode
 import com.android.settingslib.spa.framework.theme.settingsBackground
 import com.android.settingslib.spa.widget.preference.Preference
 import com.android.settingslib.spa.widget.preference.PreferenceModel
@@ -53,6 +58,27 @@ fun SettingsScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     ActivityTitle(title)
+    val navController = LocalNavController.current
+    val backCommands = if (!isFirstLayerPageWhenEmbedded) {
+        listOf(
+            PrismNode.Action(
+                label = NodeLabel(id = "spa_back", title = "Back"),
+                invoke = { navController.navigateBack() },
+            )
+        )
+    } else {
+        emptyList()
+    }
+    if (
+        tryDelegateSpaScaffoldToPrism(
+            title = title,
+            commands = backCommands,
+        ) {
+            content(PaddingValues(0.dp))
+        }
+    ) {
+        return
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(

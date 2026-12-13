@@ -8,6 +8,7 @@ package com.android.settingslib.spa.framework.theme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,6 +17,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -104,9 +106,21 @@ internal class PrismSpaCollector {
     }
 
     fun beginSection(title: String?) {
+        val trimmed = title?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            // Unnamed categories stay grouped as a collection inside the current/default section
+            // so we never create duplicate tabs with identical page titles.
+            beginGroup(null)
+            return
+        }
+        val existing = pendingSections.firstOrNull { it.title == trimmed }
+        if (existing != null) {
+            currentSection = existing
+            currentCollection = null
+            return
+        }
         val index = pendingSections.size
-        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: defaultTitle
-        val section = SectionDraft(id = "spa_sec_$index", title = resolvedTitle)
+        val section = SectionDraft(id = "spa_sec_$index", title = trimmed)
         pendingSections += section
         currentSection = section
         currentCollection = null
@@ -117,10 +131,27 @@ internal class PrismSpaCollector {
         currentCollection = null
     }
 
+    fun beginGroup(title: String? = null) {
+        val section = ensureSection()
+        val col = CollectionDraft(
+            id = "${section.id}_col_${section.collections.size}",
+            title = title?.takeIf { it.isNotBlank() },
+            role = CollectionRole.PrimaryControls,
+        )
+        section.collections += col
+        currentCollection = col
+    }
+
+    fun endGroup() {
+        currentCollection = null
+    }
+
     fun addAction(
         title: String,
         subtitle: String? = null,
+        value: String? = null,
         enabled: Boolean = true,
+        iconContent: (@Composable () -> Unit)? = null,
         onClick: (() -> Unit)? = null,
     ) {
         val col = ensureCollection(CollectionRole.PrimaryControls)
@@ -137,7 +168,9 @@ internal class PrismSpaCollector {
                 subtitle = subtitle?.takeIf { it.isNotBlank() },
             ),
             invoke = { actionCallbacks[id]?.invoke() },
+            value = value?.takeIf { it.isNotBlank() },
             enabled = enabled && onClick != null,
+            iconContent = iconContent,
         )
     }
 
@@ -146,6 +179,7 @@ internal class PrismSpaCollector {
         subtitle: String? = null,
         checked: Boolean,
         enabled: Boolean = true,
+        iconContent: (@Composable () -> Unit)? = null,
         onCheckedChange: ((Boolean) -> Unit)?,
         onSecondaryDetail: (() -> Unit)? = null,
         preferredSpan: TileSpan? = null,
@@ -177,6 +211,7 @@ internal class PrismSpaCollector {
                 null
             },
             enabled = enabled && onCheckedChange != null,
+            iconContent = iconContent,
         )
     }
 
@@ -303,6 +338,7 @@ internal class PrismSpaCollector {
             h = 31 * h + s.title.hashCode()
             for (c in s.collections) {
                 h = 31 * h + c.id.hashCode()
+                h = 31 * h + (c.title?.hashCode() ?: 0)
                 h = 31 * h + c.role.ordinal
                 for (n in c.nodes) {
                     h = 31 * h + n.id.hashCode()
@@ -346,6 +382,50 @@ internal fun PrismSpaHost(
         archetype = LocalPrismSpaArchetype.current,
         modifier = modifier,
     )
+}
+
+/**
+ * Shared delegation helper for Spa scaffolds (`SettingsScaffold`, `SearchScaffold`, etc.).
+ * Returns true if [PrismHost] rendered the page (or is awaiting first capture); false to fall back
+ * to native MD3E scaffold rendering.
+ */
+@Composable
+internal fun tryDelegateSpaScaffoldToPrism(
+    title: String,
+    commands: List<PrismNode.Action> = emptyList(),
+    content: @Composable () -> Unit,
+): Boolean {
+    val archetype = LocalPrismSpaArchetype.current
+    val packId = LocalPrismSpaPackId.current
+    val forceHost = LocalPrismSpaForceHost.current
+    if (!shouldDelegateSpaToPrismHost(archetype, packId, forceHost)) {
+        return false
+    }
+    val collector = remember { PrismSpaCollector() }
+    PrismSpaCapture(
+        collector = collector,
+        defaultSectionTitle = title,
+        content = content,
+    )
+    val sections = collector.sections
+    if (sections.isNotEmpty()) {
+        var selectedSection by remember { mutableStateOf(sections.first().id) }
+        val effectiveSelected =
+            if (sections.any { it.id == selectedSection }) selectedSection
+            else sections.first().id
+        PrismSpaHost(
+            shell = PrismShell(
+                title = title,
+                sections = sections,
+                selectedSection = effectiveSelected,
+                onSelectSection = { selectedSection = it },
+                commands = commands,
+            ),
+            modifier = Modifier.fillMaxSize(),
+        )
+        return true
+    }
+    return !collector.captureCompleted
 }
 
 @Composable

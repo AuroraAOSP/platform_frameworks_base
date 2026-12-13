@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.settingslib.spa.framework.theme.SettingsDimension
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsSpace
 
 @Composable
@@ -66,6 +67,14 @@ internal fun IntroPreference(
     descriptions: List<String>,
     icon: @Composable (() -> Unit),
 ) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addInfo(
+            title = title,
+            value = descriptions.filter { it.isNotBlank() }.joinToString(" · "),
+        )
+        return
+    }
     Column(
         modifier =
             Modifier

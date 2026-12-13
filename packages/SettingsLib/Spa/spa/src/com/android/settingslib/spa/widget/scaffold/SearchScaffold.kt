@@ -63,7 +63,12 @@ import com.android.settingslib.spa.framework.compose.contentDescription
 import com.android.settingslib.spa.framework.compose.hideKeyboardAction
 import com.android.settingslib.spa.framework.compose.horizontalValues
 import com.android.settingslib.spa.framework.theme.SettingsOpacity
+import androidx.compose.ui.unit.dp
+import com.android.settingslib.spa.framework.compose.LocalNavController
 import com.android.settingslib.spa.framework.theme.SettingsTheme
+import com.android.settingslib.spa.framework.theme.tryDelegateSpaScaffoldToPrism
+import org.prismengine.core.NodeLabel
+import org.prismengine.core.PrismNode
 import com.android.settingslib.spa.framework.theme.settingsBackground
 import com.android.settingslib.spa.widget.preference.Preference
 import com.android.settingslib.spa.widget.preference.PreferenceModel
@@ -82,6 +87,35 @@ fun SearchScaffold(
     ActivityTitle(title)
     var isSearchMode by rememberSaveable { mutableStateOf(false) }
     val viewModel: SearchScaffoldViewModel = viewModel()
+    if (!isSearchMode) {
+        val navController = LocalNavController.current
+        val commands = buildList {
+            if (!isFirstLayerPageWhenEmbedded) {
+                add(
+                    PrismNode.Action(
+                        label = NodeLabel(id = "spa_back", title = "Back"),
+                        invoke = { navController.navigateBack() },
+                    )
+                )
+            }
+            add(
+                PrismNode.Action(
+                    label = NodeLabel(id = "spa_search", title = "Search", icon = "⌕"),
+                    invoke = { isSearchMode = true },
+                )
+            )
+        }
+        if (
+            tryDelegateSpaScaffoldToPrism(
+                title = title,
+                commands = commands,
+            ) {
+                content(0.dp) { "" }
+            }
+        ) {
+            return
+        }
+    }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(

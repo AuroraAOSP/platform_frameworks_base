@@ -98,6 +98,7 @@ fun CheckboxPreference(model: CheckboxPreferenceModel) {
             subtitle = model.summary(),
             checked = model.checked() == true,
             enabled = model.changeable(),
+            iconContent = model.icon,
             onCheckedChange = onChangeWithLog,
         )
         return

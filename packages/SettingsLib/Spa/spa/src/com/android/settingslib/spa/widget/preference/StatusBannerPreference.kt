@@ -43,6 +43,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.settingslib.spa.framework.compose.contentDescription
 import com.android.settingslib.spa.framework.compose.highlightBackground
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.framework.theme.SettingsShape
 import com.android.settingslib.spa.framework.theme.SettingsSpace
@@ -93,6 +94,11 @@ interface StatusBannerPreferenceModel {
 fun StatusBannerPreference(
     model: StatusBannerPreferenceModel,
 ) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addInfo(title = model.title, value = model.iconLevel.name)
+        return
+    }
     SettingsCard {
         SettingsCardContent {
             val surfaceBright = MaterialTheme.colorScheme.surfaceBright

@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.framework.theme.SettingsSpace
 import com.android.settingslib.spa.framework.theme.SettingsTheme
@@ -39,6 +40,11 @@ import com.android.settingslib.spa.framework.theme.SettingsTheme
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BulletPreference(title: String, summary: String, icon: ImageVector) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addInfo(title = title, value = summary)
+        return
+    }
     Row(
         modifier =
             Modifier

@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.widget.ui.LinearProgressBar
 import com.android.settingslib.spa.widget.ui.SettingsTitle
@@ -72,6 +73,12 @@ interface ProgressBarPreferenceModel {
  */
 @Composable
 fun ProgressBarPreference(model: ProgressBarPreferenceModel) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        val pct = (model.progress.coerceIn(0f, 1f) * 100f).toInt()
+        collector.addInfo(title = model.title, value = "$pct%")
+        return
+    }
     ProgressBarPreference(
         title = model.title,
         progress = model.progress,
@@ -86,6 +93,11 @@ fun ProgressBarPreference(model: ProgressBarPreferenceModel) {
  */
 @Composable
 fun ProgressBarWithDataPreference(model: ProgressBarPreferenceModel, data: String) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addInfo(title = model.title, value = data)
+        return
+    }
     val icon = model.icon
     ProgressBarWithDataPreference(
         title = model.title,

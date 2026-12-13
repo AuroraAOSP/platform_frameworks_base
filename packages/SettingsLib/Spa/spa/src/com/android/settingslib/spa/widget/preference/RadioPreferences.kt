@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.settingslib.spa.framework.compose.thenIf
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.framework.theme.SettingsSpace
 import com.android.settingslib.spa.framework.theme.isSpaExpressiveEnabled
@@ -66,6 +67,16 @@ fun Radio2(
     onIdSelected: (id: Int) -> Unit,
 ) {
     val selected = option.id == selectedId
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addToggle(
+            title = option.text,
+            checked = selected,
+            enabled = enabled,
+            onCheckedChange = { checked -> if (checked || !selected) onIdSelected(option.id) },
+        )
+        return
+    }
     val surfaceBright = MaterialTheme.colorScheme.surfaceBright
     Row(
         modifier =

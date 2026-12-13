@@ -37,6 +37,7 @@ fun TwoTargetSwitchPreference(
             subtitle = model.summary().toString(),
             checked = model.checked() == true,
             enabled = model.changeable(),
+            iconContent = model.icon,
             onCheckedChange = onChangeWithLog,
             onSecondaryDetail = if (primaryEnabled()) onPrimaryWithLog else null,
         )
