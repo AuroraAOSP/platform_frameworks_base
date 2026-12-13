@@ -486,7 +486,7 @@ class ClockStyle @JvmOverloads constructor(
             textClocks[i].refreshTime()
         }
         lastUpdateTimeMillis = System.currentTimeMillis()
-        if ((!forHome || isDozing || !isInteractive()) && isAttachedToWindow) {
+        if (!forHome && isAttachedToWindow) {
             post { com.android.systemui.prism.PrismGlassSupport.attachToClock(this) }
         }
     }
@@ -751,7 +751,7 @@ class ClockStyle @JvmOverloads constructor(
     }
 
     private fun getScaleFactor(): Float =
-        clockSizeScale.coerceIn(MIN_CLOCK_SIZE, MAX_CLOCK_SIZE) / 100f
+        if (forHome) 1f else clockSizeScale.coerceIn(MIN_CLOCK_SIZE, MAX_CLOCK_SIZE) / 100f
 
     private fun applyClockScale() {
         val view = currentClockView ?: return
