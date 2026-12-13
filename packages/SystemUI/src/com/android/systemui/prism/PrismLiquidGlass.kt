@@ -23,6 +23,7 @@ import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.os.IBinder
 import android.os.SystemClock
+import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
 import android.view.Surface
@@ -68,7 +69,6 @@ internal data class PrismGlassParams(
     val burn: Float = 0.10f,
     val borderThicknessDp: Float = 0.85f,
     val dynamicBorder: Boolean = true,
-    /** HyperLight public day/night highlight-glass palette strength; 0 disables the blend. */
     val blendStrength: Float = 0.35f,
     val qs: Boolean = true,
     val lock: Boolean = true,
@@ -144,16 +144,22 @@ internal object PrismGlassConfig {
     @Volatile private var lastCheckMs = 0L
     @Volatile private var lastModified = -1L
     @Volatile private var lastPath: String? = null
-    @Volatile private var cached: PrismGlassParams? = null
+    @Volatile private var cached: PrismGlassParams? = PrismGlassParams()
     private val listeners = mutableSetOf<() -> Unit>()
 
     fun params(): PrismGlassParams? {
         val now = SystemClock.uptimeMillis()
-        if (now - lastCheckMs < CHECK_INTERVAL_MS && lastModified != -1L) return cached
+        if (now - lastCheckMs < CHECK_INTERVAL_MS && (lastModified != -1L || lastSecure != null)) {
+            return cached
+        }
         lastCheckMs = now
         val secure = runCatching {
             appContext?.let {
-                Settings.Secure.getString(it.contentResolver, SECURE_KEY)
+                Settings.Secure.getStringForUser(
+                    it.contentResolver,
+                    SECURE_KEY,
+                    UserHandle.USER_CURRENT,
+                )
             }
         }.getOrNull()
         if (!secure.isNullOrEmpty()) {
@@ -699,8 +705,7 @@ internal class PrismLiquidGlass(
 
                 float insideDist = max(-sd, 0.0);
                 float rimMask = 1.0 - smoothstep(0.0, 2.2, insideDist);
-                float hDot = dot(sdGrad, lightNormal);
-                float hIntensity = pow(abs(hDot), 1.0) * edgeHighlight * rimMask;
+                float hIntensity = abs(dot(sdGrad, lightNormal)) * edgeHighlight * rimMask;
                 color.rgb = clamp(color.rgb + half3(hIntensity, hIntensity, hIntensity), half3(0.0), half3(1.0));
 
                 return color;
@@ -801,7 +806,7 @@ internal object PrismWallpaperBackdropCache {
 }
 
 /**
- * Real-scene dual-style (Kyant0 + improved QS-aligned HyperLight) glyph liquid glass for ALL
+ * Real-scene dual-style (Kyant0 + QS-aligned HyperLight) 3-ring bevel glyph liquid glass for ALL
  * lock-screen clock styles (AOSP FlexClock, ColorOS FluidDigits and all Penguin `ClockStyle` faces).
  */
 internal class PrismClockGlyphGlass {
@@ -884,7 +889,7 @@ internal class PrismClockGlyphGlass {
                 surface.unlockCanvasAndPost(canvas)
             }
             val doze = if (PrismGlassSupport.isDozing) 1f else PrismGlassSupport.dozeAmount
-            val strength = a * (1f - 0.42f * doze) * PrismGlassSupport.lockscreenAlpha
+            val strength = a * (1f - 0.35f * doze) * PrismGlassSupport.lockscreenAlpha
             val darkMode = (hostView.context.resources.configuration.uiMode
                 and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val applied = applyLayer(
@@ -902,7 +907,7 @@ internal class PrismClockGlyphGlass {
             restoreHostVisibility()
             true
         }.onFailure {
-            Log.w(TAG, "Custom glyph glass failed", it)
+            Log.e(TAG, "Custom glyph glass failed", it)
             noteFailure("custom glyph")
             release()
             false
@@ -964,7 +969,7 @@ internal class PrismClockGlyphGlass {
             val interactive = (view.context.getSystemService(Context.POWER_SERVICE)
                 as? android.os.PowerManager)?.isInteractive ?: true
             val lockAlpha = if (PrismGlassSupport.isDozing || !interactive) 1f else PrismGlassSupport.lockscreenAlpha
-            ((1f - 0.42f * doze) * lockAlpha * hostAlpha).coerceIn(0f, 1f)
+            ((1f - 0.35f * doze) * lockAlpha * hostAlpha).coerceIn(0f, 1f)
         }
         if (strength <= 0.01f) {
             hideLayerOnly()
@@ -996,7 +1001,7 @@ internal class PrismClockGlyphGlass {
             }
             true
         }.onFailure {
-            Log.w(TAG, "Clock mask render failed", it)
+            Log.e(TAG, "Clock mask render failed", it)
         }.getOrDefault(false)
         if (!maskOk) {
             noteFailure("mask render")
@@ -1055,7 +1060,7 @@ internal class PrismClockGlyphGlass {
 
     private fun noteFailure(what: String) {
         consecutiveFailures++
-        Log.w(TAG, "clock glass failure ($what) count=$consecutiveFailures")
+        Log.e(TAG, "clock glass failure ($what) count=$consecutiveFailures")
     }
 
     private fun applyLayer(
@@ -1072,13 +1077,19 @@ internal class PrismClockGlyphGlass {
         darkMode: Boolean = false,
     ): Boolean {
         val sc = glyphLayer ?: return false
-        val token = shader ?: SurfaceControl.registerShader(NAME, GLYPH_SHADER)?.also { shader = it }
-            ?: return false
+        val token = shader ?: runCatching {
+            SurfaceControl.registerShader(NAME, GLYPH_SHADER)
+        }.onFailure {
+            Log.e(TAG, "registerShader($NAME) threw", it)
+        }.getOrNull()?.also { shader = it } ?: run {
+            Log.e(TAG, "registerShader($NAME) returned null")
+            return false
+        }
         return runCatching {
-            val blurPx = (params.blurRadiusDp * density * 0.65f).roundToInt().coerceAtLeast(0)
-            val refractionHeight = (params.refractionHeightDp * density * 0.5f)
-                .coerceIn(4f * density, 22f * density)
-            val refractionAmount = (22f * density * params.refraction).coerceIn(0f, 32f * density)
+            val blurPx = (params.blurRadiusDp * density * 0.70f).roundToInt().coerceAtLeast(1)
+            val refractionHeight = (params.refractionHeightDp * density * 0.55f)
+                .coerceIn(4f * density, 24f * density)
+            val refractionAmount = (26f * density * params.refraction).coerceIn(0f, 38f * density)
             val stepPx = (2.0f * density).coerceIn(1.5f, 6.0f)
             val angleRad = Math.toRadians(params.lightAngleDeg.toDouble())
             val lightX = cos(angleRad).toFloat()
@@ -1086,7 +1097,7 @@ internal class PrismClockGlyphGlass {
             val isHl = params.isHyperLight
             val tint = params.tint
             val tintAlpha = if (tint == null) {
-                if (isHl) 0f else 0.10f
+                if (isHl) 0.08f else 0.14f
             } else {
                 (Color.alpha(tint) / 255f).coerceIn(0f, 0.45f)
             }
@@ -1099,44 +1110,36 @@ internal class PrismClockGlyphGlass {
             val innerG = if (inner == null) 1f else Color.green(inner) / 255f
             val innerB = if (inner == null) 1f else Color.blue(inner) / 255f
             val borderThicknessPx = (if (isHl) params.borderThicknessDp else 0.75f) * density
-            // 8 float4 uniforms = 128 bytes matching dual-style GLYPH_SHADER (Kyant0 + HyperLight).
+            // 8 float4 uniforms = 128 bytes matching dual-style 3-ring bevel GLYPH_SHADER.
             val uniforms = ByteBuffer.allocate(128).order(ByteOrder.nativeOrder())
-                // geometry (0..3): w, h, refractionHeight, styleMode (0 = Kyant0, 1 = HyperLight)
                 .putFloat(w.toFloat())
                 .putFloat(h.toFloat())
                 .putFloat(refractionHeight)
                 .putFloat(if (isHl) 1f else 0f)
-                // optics (4..7): refractionPx, stepPx, depthEffect, chromatic
                 .putFloat(refractionAmount)
                 .putFloat(stepPx)
                 .putFloat(params.depthEffect.coerceIn(0f, 1f))
                 .putFloat(params.chromatic.coerceIn(0f, 0.35f))
-                // lightSat (8..11): lightX, lightY, saturation, brightness
                 .putFloat(lightX)
                 .putFloat(lightY)
                 .putFloat(params.saturation.coerceIn(0.5f, 2f))
                 .putFloat(params.brightness.coerceIn(0.6f, 1.6f))
-                // tintColor (12..15)
                 .putFloat(tintR)
                 .putFloat(tintG)
                 .putFloat(tintB)
                 .putFloat(tintAlpha)
-                // hlCore (16..19): softGlow, reflection, directionalLight, burn
                 .putFloat(params.softGlow.coerceIn(0f, 1f))
                 .putFloat(params.reflection.coerceIn(0f, 1f))
                 .putFloat(params.directionalLight.coerceIn(0f, 1f))
                 .putFloat(params.burn.coerceIn(0f, 1f))
-                // hlBorder (20..23): edgeHighlight, borderThicknessPx, dynamicBorder, innerAlpha
                 .putFloat(params.edgeHighlight.coerceIn(0f, 1f))
                 .putFloat(borderThicknessPx)
                 .putFloat(if (params.dynamicBorder) 1f else 0f)
                 .putFloat(innerAlpha)
-                // innerTint (24..27)
                 .putFloat(innerR)
                 .putFloat(innerG)
                 .putFloat(innerB)
                 .putFloat(innerAlpha)
-                // misc (28..31): darkMode, normalWidthPx, bloomWidthPx, blendStrength
                 .putFloat(if (darkMode) 1f else 0f)
                 .putFloat(borderThicknessPx)
                 .putFloat(0.8f * density)
@@ -1154,7 +1157,7 @@ internal class PrismClockGlyphGlass {
                 .apply()
             true
         }.onFailure {
-            Log.w(TAG, "Clock glyph layer transaction failed", it)
+            Log.e(TAG, "Clock glyph layer transaction failed", it)
         }.getOrDefault(false)
     }
 
@@ -1178,7 +1181,7 @@ internal class PrismClockGlyphGlass {
             bufferH = needH
             true
         }.onFailure {
-            Log.w(TAG, "Clock glyph layer creation failed", it)
+            Log.e(TAG, "Clock glyph layer creation failed", it)
             noteFailure("layer creation")
         }.getOrDefault(false)
     }
@@ -1215,7 +1218,8 @@ internal class PrismClockGlyphGlass {
         private const val MAX_BUFFER_SIZE = 4096
         private const val DEFAULT_LAYER_Z = 1
 
-        // Dual-style (Kyant0 + QS-aligned HyperLight) 2-child real-scene glyph shader.
+        // Dual-style (Kyant0 + QS-aligned HyperLight) 3-ring bevel 2-child real-scene glyph shader.
+        // Adreno-safe: all pow() bases guarded > 0.0001 to prevent NaN on Snapdragon GPUs.
         internal val GLYPH_SHADER = """
             uniform shader inLayer;
             uniform shader inMask;
@@ -1253,7 +1257,6 @@ internal class PrismClockGlyphGlass {
                 else if (mode == 3) blended = blendColorBurn(base, color.rgb);
                 return mix(base, blended, color.a);
             }
-            // Identical HyperLight day/night palette as PRISM_REGION_GLASS_SHADER (QS).
             float3 hyperLightPalette(float3 base, float darkMode, float strength) {
                 float3 c = base;
                 if (darkMode >= 0.5) {
@@ -1269,33 +1272,58 @@ internal class PrismClockGlyphGlass {
 
             half4 main(float2 coord) {
                 float2 size = max(geometry.xy, float2(2.0));
+                float2 maxPt = size - 1.0;
                 float styleMode = geometry.w;
-                float centerA = float(inMask.eval(coord).a);
-                if (centerA < 0.006) {
+                float centerA = float(inMask.eval(clamp(coord, float2(0.0), maxPt)).a);
+                if (centerA < 0.008) {
                     return half4(0.0);
                 }
-                float stepPx = max(optics.y, 1.0);
-                float aL = float(inMask.eval(clamp(coord - float2(stepPx, 0.0), float2(0.0), size - 1.0)).a);
-                float aR = float(inMask.eval(clamp(coord + float2(stepPx, 0.0), float2(0.0), size - 1.0)).a);
-                float aT = float(inMask.eval(clamp(coord - float2(0.0, stepPx), float2(0.0), size - 1.0)).a);
-                float aB = float(inMask.eval(clamp(coord + float2(0.0, stepPx), float2(0.0), size - 1.0)).a);
-                float2 grad = float2(aL - aR, aT - aB);
-                float gradLen = length(grad);
-                float2 normal = gradLen > 0.002 ? (grad / gradLen) : float2(0.0, -1.0);
-                float edgeFactor = clamp(gradLen * 1.65, 0.0, 1.0);
+
+                // 3-ring multi-radius bevel reconstruction across the entire digit stroke
+                float s1 = max(optics.y, 1.5);
+                float s2 = s1 * 2.5;
+                float s3 = s1 * 5.0;
+
+                float aL1 = float(inMask.eval(clamp(coord - float2(s1, 0.0), float2(0.0), maxPt)).a);
+                float aR1 = float(inMask.eval(clamp(coord + float2(s1, 0.0), float2(0.0), maxPt)).a);
+                float aT1 = float(inMask.eval(clamp(coord - float2(0.0, s1), float2(0.0), maxPt)).a);
+                float aB1 = float(inMask.eval(clamp(coord + float2(0.0, s1), float2(0.0), maxPt)).a);
+
+                float aL2 = float(inMask.eval(clamp(coord - float2(s2, 0.0), float2(0.0), maxPt)).a);
+                float aR2 = float(inMask.eval(clamp(coord + float2(s2, 0.0), float2(0.0), maxPt)).a);
+                float aT2 = float(inMask.eval(clamp(coord - float2(0.0, s2), float2(0.0), maxPt)).a);
+                float aB2 = float(inMask.eval(clamp(coord + float2(0.0, s2), float2(0.0), maxPt)).a);
+
+                float aL3 = float(inMask.eval(clamp(coord - float2(s3, 0.0), float2(0.0), maxPt)).a);
+                float aR3 = float(inMask.eval(clamp(coord + float2(s3, 0.0), float2(0.0), maxPt)).a);
+                float aT3 = float(inMask.eval(clamp(coord - float2(0.0, s3), float2(0.0), maxPt)).a);
+                float aB3 = float(inMask.eval(clamp(coord + float2(0.0, s3), float2(0.0), maxPt)).a);
+
+                float2 g1 = float2(aL1 - aR1, aT1 - aB1);
+                float2 g2 = float2(aL2 - aR2, aT2 - aB2);
+                float2 g3 = float2(aL3 - aR3, aT3 - aB3);
+                float2 smoothGrad = g1 * 0.50 + g2 * 0.35 + g3 * 0.15;
+                float gradLen = length(smoothGrad);
+                float2 normal = gradLen > 0.002 ? (smoothGrad / gradLen) : float2(0.0, -1.0);
+
+                // Sharp 2dp specular rim + smooth broad bevel curvature across the full stroke
+                float sharpRim = clamp(length(g1) * 1.45, 0.0, 1.0);
+                float avgOuter = (aL2 + aR2 + aT2 + aB2 + aL3 + aR3 + aT3 + aB3) * 0.125;
+                float bevelDepth = clamp((1.0 - avgOuter) * 1.35, 0.0, 1.0);
 
                 float refractionPx = optics.x;
                 float chromatic = optics.w;
+                float bendFactor = 0.25 + 0.75 * bevelDepth;
                 float2 refracted = clamp(
-                    coord - normal * refractionPx * (0.30 + 0.70 * edgeFactor),
-                    float2(0.0), size - 1.0
+                    coord - normal * refractionPx * bendFactor,
+                    float2(0.0), maxPt
                 );
                 float3 bg;
-                if (chromatic > 0.002 && edgeFactor > 0.08) {
-                    float2 disp = normal * refractionPx * chromatic * 0.55 * edgeFactor;
-                    float r = float(inLayer.eval(clamp(refracted + disp, float2(0.0), size - 1.0)).r);
+                if (chromatic > 0.002 && bevelDepth > 0.05) {
+                    float2 disp = normal * refractionPx * chromatic * 0.65 * bevelDepth;
+                    float r = float(inLayer.eval(clamp(refracted + disp, float2(0.0), maxPt)).r);
                     float g = float(inLayer.eval(refracted).g);
-                    float b = float(inLayer.eval(clamp(refracted - disp, float2(0.0), size - 1.0)).b);
+                    float b = float(inLayer.eval(clamp(refracted - disp, float2(0.0), maxPt)).b);
                     bg = float3(r, g, b);
                 } else {
                     bg = float3(inLayer.eval(refracted).rgb);
@@ -1305,11 +1333,9 @@ internal class PrismClockGlyphGlass {
                 float saturation = lightSat.z;
                 float brightness = lightSat.w;
 
-                // Vibrancy pass shared by both Kyant0 and HyperLight
                 float3 c = mix(float3(dot(bg, float3(0.213, 0.715, 0.072))), bg, saturation);
 
                 if (styleMode >= 0.5) {
-                    // HyperLight: exact QS Region Glass palette + soft glow + dual-lobe specular bloom
                     float darkMode = misc.x;
                     float blendStrength = clamp(misc.w, 0.0, 1.0);
                     float dynamicBorder = hlBorder.z;
@@ -1319,10 +1345,10 @@ internal class PrismClockGlyphGlass {
 
                     float2 normPos = (coord - size * 0.5) / max(size * 0.5, float2(1.0));
                     float radialGlow = clamp(1.0 - length(normPos * float2(0.85, 1.0)) * 0.72, 0.0, 1.0);
-                    c += float3(0.10 * hlCore.x * radialGlow);
+                    c += float3(0.14 * hlCore.x * radialGlow);
 
                     float sheen = clamp(dot(normPos, -lightDir) * 0.5 + 0.5, 0.0, 1.0);
-                    c += float3(0.10 * hlCore.y * smoothstep(0.25, 1.0, sheen));
+                    c += float3(0.14 * hlCore.y * smoothstep(0.20, 1.0, sheen));
 
                     c = mix(c, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
                     float centerMask = clamp(1.0 - length(normPos), 0.0, 1.0);
@@ -1330,23 +1356,24 @@ internal class PrismClockGlyphGlass {
                             clamp(innerTint.a, 0.0, 1.0) * (0.35 + 0.65 * centerMask));
 
                     float burn = clamp(hlCore.w, 0.0, 1.0);
-                    c = clamp(c + float3(burn * 0.35 * smoothstep(0.38, 1.0, c)),
+                    c = clamp(c + burn * 0.35 * smoothstep(0.38, 1.0, c),
                               float3(0.0), float3(1.0));
 
                     float2 light2 = dynamicBorder >= 0.5
                         ? float2(lightDir.x * 0.85 - lightDir.y * 0.53,
                                  lightDir.x * 0.53 + lightDir.y * 0.85)
                         : float2(0.47, 0.88);
-                    float lobe1 = pow(max(dot(normal, lightDir), 0.0), 1.2) * 0.60;
-                    float lobe2 = pow(max(dot(normal, light2), 0.0), 1.6) * 0.35;
+                    float d1 = max(dot(normal, lightDir), 0.0);
+                    float d2 = max(dot(normal, light2), 0.0);
+                    float lobe1 = (d1 > 0.0001 ? pow(d1, 1.2) : 0.0) * 0.65;
+                    float lobe2 = (d2 > 0.0001 ? pow(d2, 1.6) : 0.0) * 0.38;
                     float rimIntensity = clamp(hlCore.z, 0.0, 1.0)
-                        * (edgeFactor * (lobe1 + lobe2) + 0.04);
+                        * (sharpRim * (lobe1 + lobe2) + bevelDepth * 0.14 + 0.06);
                     c += float3(rimIntensity);
                 } else {
-                    // Kyant0: clean vibrancy + flat tint + crisp bidirectional rim highlight
                     c = mix(c, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
-                    float lobe = pow(abs(dot(normal, lightDir)), 1.0);
-                    c += float3(clamp(hlBorder.x, 0.0, 1.0) * lobe * edgeFactor * 0.72);
+                    float lobe = abs(dot(normal, lightDir));
+                    c += float3(clamp(hlBorder.x, 0.0, 1.0) * (lobe * sharpRim * 0.82 + bevelDepth * 0.12));
                 }
 
                 c = clamp(c, float3(0.0), float3(1.0));
@@ -1436,11 +1463,6 @@ object PrismGlassSupport {
     @Volatile var lockscreenAlpha: Float = 1f
         private set
 
-    /**
-     * Returns true when [view] is currently hidden with `View.INVISIBLE` solely because
-     * [PrismClockGlyphGlass] is rendering its live glass replacement layer. Unlock handoff must
-     * still treat such a view as visible so clock flight animations are not skipped.
-     */
     fun isHiddenByGlass(view: View): Boolean = activeGlyph.isHostHidden(view)
 
     fun setLockscreenAlpha(alpha: Float) {
@@ -1466,7 +1488,7 @@ object PrismGlassSupport {
                 context.contentResolver,
                 KEY_CLOCK_LIQUID_GLASS,
                 1,
-                android.os.UserHandle.USER_CURRENT,
+                UserHandle.USER_CURRENT,
             ) != 0
         }.getOrDefault(true)
 
@@ -1482,7 +1504,9 @@ object PrismGlassSupport {
         this.isShadeCovered = shadeCovered
         this.isDozing = isDozing
         this.dozeAmount = clampedDoze
-        if (!fluidOwnsLockClock && PrismGlassConfig.lockEnabled()) {
+        if (shadeCovered) {
+            activeGlyph.hideLayerOnly()
+        } else if (!fluidOwnsLockClock && PrismGlassConfig.lockEnabled()) {
             activeView?.let { v ->
                 if (v.isAttachedToWindow) activeGlyph.renderView(v, forceRebuildSdf = false)
             }
@@ -1492,7 +1516,7 @@ object PrismGlassSupport {
     init {
         PrismGlassConfig.registerListener {
             if (!PrismGlassConfig.lockEnabled() || isShadeCovered) {
-                activeGlyph.release()
+                activeGlyph.hideLayerOnly()
             } else if (!fluidOwnsLockClock) {
                 activeView?.let { v ->
                     if (v.isAttachedToWindow) activeGlyph.renderView(v, forceRebuildSdf = true)
@@ -1529,9 +1553,7 @@ object PrismGlassSupport {
     fun refreshClockGlass() {
         val view = activeView ?: return
         if (!isClockGlassSettingEnabled(view.context)) {
-            activeGlyph.release()
-            activeView = null
-            fluidOwnsLockClock = false
+            activeGlyph.hideLayerOnly()
         } else if (!fluidOwnsLockClock && !isShadeCovered && view.isAttachedToWindow) {
             activeGlyph.renderView(view, forceRebuildSdf = true)
         }
@@ -1544,8 +1566,7 @@ object PrismGlassSupport {
     fun detachLock() = Unit
 
     fun attachToClock(view: View) {
-        if (!PrismGlassConfig.lockEnabled() || fluidOwnsLockClock || isShadeCovered) {
-            if (activeView === view) detach(view)
+        if (fluidOwnsLockClock) {
             return
         }
         val isCustomStyle = runCatching {
@@ -1553,7 +1574,7 @@ object PrismGlassSupport {
                 view.context.contentResolver,
                 "lock_screen_custom_clock_style",
                 0,
-                android.os.UserHandle.USER_CURRENT,
+                UserHandle.USER_CURRENT,
             ) != 0
         }.getOrDefault(false)
         val incomingPriority = hostPriority(view)
@@ -1570,9 +1591,15 @@ object PrismGlassSupport {
             activeGlyph.release()
             activeView = null
         }
+        // Always retain activeView even if isShadeCovered is transiently true during lock entry,
+        // so the moment setLockscreenVisibility(shadeCovered = false) arrives, glass activates!
         if (activeView !== view) {
             activeGlyph.release()
             activeView = view
+        }
+        if (!PrismGlassConfig.lockEnabled() || isShadeCovered) {
+            activeGlyph.hideLayerOnly()
+            return
         }
         activeGlyph.renderView(view, forceRebuildSdf = true)
     }

@@ -4,9 +4,10 @@
  *   - ZERO per-element SurfaceControls (uses native HWUI BackgroundBlurDrawable + SkiaRenderEngine
  *     single-pass BlurRegion post-process, taking 1 backdrop snapshot per frame across all elements).
  *   - Supports dual styles: Kyant0 optical liquid glass ("kyant") and HyperLight soft/liquid glass
- *     ("hyperlight") with full Prism parameter freedom.
- *   - Occlusion-aware clipping for QS elements so elements hidden behind the notification shade or
- *     container clip bounds never bleed out, and reliably restore on re-expansion.
+ *     ("hyperlight") with Adreno-safe pow() guards (no NaN on zero dot products).
+ *   - Exact sibling-plate occlusion clipping (`LocalSystemUiGlassOccluder`) so QS liquid glass
+ *     under the Notification Center background plate stays 100% hidden when covered, flat-clips
+ *     cleanly along the plate edge as it emerges, and reliably restores on every re-expansion.
  */
 package com.android.systemui.prism
 
@@ -20,6 +21,7 @@ import android.os.IBinder
 import android.util.Log
 import android.view.SurfaceControl
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,14 +56,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Visibility, alpha, and clip-aperture hooks provided by SystemUI containers (e.g.
- * [QSFragmentCompose]) so `BackgroundBlurDrawable` regions stay strictly clipped to the
- * unoccluded QS aperture, hide when covered by the notification shade, and immediately restore
- * when revealed again.
+ * Visibility, alpha, clip-aperture, and sibling-plate occlusion hooks provided by SystemUI
+ * containers (`ShadeScene`, `QuickSettingsScene`, `QSFragmentCompose`) so `BackgroundBlurDrawable`
+ * regions stay strictly clipped against the Notification Center background plate and reliably
+ * restore when revealed again.
  */
 val LocalSystemUiGlassVisible = compositionLocalOf { true }
 val LocalSystemUiGlassAlpha = compositionLocalOf<() -> Float> { { 1f } }
 val LocalSystemUiGlassClipBounds = compositionLocalOf<() -> ComposeRect?> { { null } }
+val LocalSystemUiGlassOccluder = compositionLocalOf<() -> ComposeRect?> { { null } }
 
 private const val REGION_GLASS_MAGIC = 170184.0f
 
@@ -134,9 +137,6 @@ internal val PRISM_REGION_GLASS_SHADER = """
         return mix(base, blended, color.a);
     }
 
-    // HyperLight public highlight-glass palette, independently interpreted:
-    // light: overlay #E6747474 -> color-dodge #99525252 -> src-over #33D1D1D1
-    // dark:  color-burn #C7CCCCCC -> src-over #2E525252
     float3 hyperLightPalette(float3 base, float darkMode, float strength) {
         float3 c = base;
         if (darkMode >= 0.5) {
@@ -157,7 +157,7 @@ internal val PRISM_REGION_GLASS_SHADER = """
         float radius = min(regionMeta.x, min(halfSize.x, halfSize.y));
         float styleMode = regionMeta.w;
 
-        float refractionAmount = optics.x; // NEGATIVE per Kyant0 Lens.kt:49
+        float refractionAmount = optics.x;
         float refractionHeight = clamp(optics.y, 4.0, min(halfSize.x, halfSize.y) * 0.92);
         float depthEffect = clamp(optics.z, 0.0, 1.0);
         float chromatic = clamp(optics.w, 0.0, 1.0);
@@ -173,9 +173,6 @@ internal val PRISM_REGION_GLASS_SHADER = """
         float2 sdGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
         float insideDist = max(-sd, 0.0);
 
-        // Refraction: intentionally NOT clamped to the glass rect. The child shader
-        // samples the full shared blurred backdrop, so edge pixels are real content
-        // instead of stretched edge texels.
         float2 sampleCoord = coord;
         float displacement = 0.0;
         float2 radial = length(centeredCoord) > 0.001
@@ -219,7 +216,6 @@ internal val PRISM_REGION_GLASS_SHADER = """
         float edgeHighlight = clamp(hlBorder.x, 0.0, 1.0);
 
         if (styleMode >= 0.5) {
-            // HyperLight: public highlight-glass palette + soft glow + dual-light bloom.
             color = hyperLightPalette(color, darkMode, blendStrength);
             color = clamp(color * brightness, float3(0.0), float3(1.0));
 
@@ -236,7 +232,7 @@ internal val PRISM_REGION_GLASS_SHADER = """
                         clamp(innerTint.a, 0.0, 1.0) * (0.35 + 0.65 * centerMask));
 
             float burn = clamp(hlCore.w, 0.0, 1.0);
-            color = clamp(color + float3(burn * 0.35 * smoothstep(0.38, 1.0, color)),
+            color = clamp(color + burn * 0.35 * smoothstep(0.38, 1.0, color),
                           float3(0.0), float3(1.0));
 
             float2 light2 = dynamicBorder >= 0.5
@@ -245,17 +241,18 @@ internal val PRISM_REGION_GLASS_SHADER = """
                 : float2(0.47, 0.88);
             float rim = 1.0 - smoothstep(0.0, normalWidth * 1.35, insideDist);
             float bloom = 1.0 - smoothstep(0.0, max(bloomWidth * 4.0, normalWidth * 1.8), insideDist);
-            float lobe1 = pow(max(dot(sdGrad, lightNormal), 0.0), 1.2) * 0.60;
-            float lobe2 = pow(max(dot(sdGrad, light2), 0.0), 1.6) * 0.35;
+            float d1 = max(dot(sdGrad, lightNormal), 0.0);
+            float d2 = max(dot(sdGrad, light2), 0.0);
+            float lobe1 = (d1 > 0.0001 ? pow(d1, 1.2) : 0.0) * 0.60;
+            float lobe2 = (d2 > 0.0001 ? pow(d2, 1.6) : 0.0) * 0.35;
             float rimIntensity = clamp(hlCore.z, 0.0, 1.0)
                 * (rim * (lobe1 + lobe2) + bloom * 0.05);
             color += float3(rimIntensity);
             color += float3(reserved.x * 0.02 * rim);
         } else {
-            // Kyant0: vibrancy + flat tint + directional edge highlight.
             color = mix(color, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
             float rim = 1.0 - smoothstep(0.0, max(normalWidth * 1.9, 2.0), insideDist);
-            float lobe = pow(abs(dot(sdGrad, lightNormal)), 1.0);
+            float lobe = abs(dot(sdGrad, lightNormal));
             color += float3(edgeHighlight * lobe * rim * 0.72);
         }
 
@@ -306,6 +303,12 @@ internal object PrismWindowRegionGlass {
     private const val TAG = "PrismWindowRegionGlass"
     @Volatile private var sharedToken: IBinder? = null
     private val attachedStamps = WeakHashMap<SurfaceControl, Long>()
+    private val autoSyncHolders = WeakHashMap<View, AutoSyncHolder>()
+
+    private class AutoSyncHolder(
+        val preDraw: ViewTreeObserver.OnPreDrawListener,
+        val attach: View.OnAttachStateChangeListener,
+    )
 
     private fun ensureToken(): IBinder? {
         sharedToken?.let { return it }
@@ -314,8 +317,55 @@ internal object PrismWindowRegionGlass {
             return runCatching {
                 SurfaceControl.registerShader("PrismRegionGlass", PRISM_REGION_GLASS_SHADER)
             }.onFailure {
-                Log.w(TAG, "Failed to register PrismRegionGlass AGSL shader", it)
+                Log.e(TAG, "Failed to register PrismRegionGlass AGSL shader", it)
             }.getOrNull()?.also { sharedToken = it }
+        }
+    }
+
+    /**
+     * Ensures standalone Dialog windows (Volume Dialog, Power Menu, etc.) bind the Region Glass
+     * shader as soon as their `ViewRootImpl.surfaceControl` becomes valid on the first pre-draw,
+     * and keeps it updated on config/theme changes.
+     */
+    fun attachAutoSync(hostView: View, paramsProvider: () -> PrismGlassParams?) {
+        synchronized(autoSyncHolders) {
+            if (autoSyncHolders.containsKey(hostView)) {
+                val params = paramsProvider()
+                if (params != null) syncWindow(hostView, params) else clearWindow(hostView)
+                return
+            }
+            val preDraw = ViewTreeObserver.OnPreDrawListener {
+                val p = paramsProvider()
+                if (p != null) {
+                    syncWindow(hostView, p)
+                } else if (isBound(hostView)) {
+                    clearWindow(hostView)
+                }
+                true
+            }
+            val attach = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    val p = paramsProvider()
+                    if (p != null) syncWindow(v, p)
+                    runCatching { v.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    runCatching {
+                        if (v.viewTreeObserver.isAlive) {
+                            v.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                        }
+                    }
+                    synchronized(autoSyncHolders) { autoSyncHolders.remove(v) }
+                }
+            }
+            autoSyncHolders[hostView] = AutoSyncHolder(preDraw, attach)
+            hostView.addOnAttachStateChangeListener(attach)
+            if (hostView.isAttachedToWindow) {
+                runCatching { hostView.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                val p = paramsProvider()
+                if (p != null) syncWindow(hostView, p)
+            }
         }
     }
 
@@ -398,52 +448,42 @@ internal object PrismWindowRegionGlass {
         val innerB = if (inner == null) 1f else AndroidColor.blue(inner) / 255f
 
         return ByteBuffer.allocate(160).order(ByteOrder.nativeOrder())
-            // regionRect (0..3): magic in x tells SkiaRenderEngine to run per-BlurRegion
             .putFloat(REGION_GLASS_MAGIC)
             .putFloat(0f)
             .putFloat(0f)
             .putFloat(0f)
-            // regionMeta (4..7): w = styleMode (0 = Kyant0, 1 = HyperLight)
             .putFloat(0f)
             .putFloat(1f)
             .putFloat(0f)
             .putFloat(if (isHl) 1f else 0f)
-            // optics (8..11)
             .putFloat(refractionAmountPx)
             .putFloat(refractionHeightPx)
             .putFloat(params.depthEffect.coerceIn(0f, 1f))
             .putFloat(params.chromatic.coerceIn(0f, 0.5f))
-            // lightSat (12..15)
             .putFloat(cos(angleRad).toFloat())
             .putFloat(sin(angleRad).toFloat())
             .putFloat(params.saturation.coerceIn(0.5f, 2f))
             .putFloat(params.brightness.coerceIn(0.6f, 1.6f))
-            // tintColor (16..19)
             .putFloat(tintR)
             .putFloat(tintG)
             .putFloat(tintB)
             .putFloat(tintAlpha)
-            // hlCore (20..23)
             .putFloat(params.softGlow.coerceIn(0f, 1f))
             .putFloat(params.reflection.coerceIn(0f, 1f))
             .putFloat(params.directionalLight.coerceIn(0f, 1f))
             .putFloat(params.burn.coerceIn(0f, 1f))
-            // hlBorder (24..27)
             .putFloat(params.edgeHighlight.coerceIn(0f, 1f))
             .putFloat((if (isHl) params.borderThicknessDp else 0.75f) * density)
             .putFloat(if (params.dynamicBorder) 1f else 0f)
             .putFloat(innerAlpha)
-            // innerTint (28..31)
             .putFloat(innerR)
             .putFloat(innerG)
             .putFloat(innerB)
             .putFloat(innerAlpha)
-            // misc (32..35): darkMode, normalWidthPx, bloomWidthPx, blendStrength
             .putFloat(if (darkMode) 1f else 0f)
             .putFloat((if (isHl) params.borderThicknessDp else 0.75f) * density)
             .putFloat(0.8f * density)
             .putFloat(if (isHl) params.blendStrength.coerceIn(0f, 1f) else 0f)
-            // reserved (36..39)
             .putFloat(0f)
             .putFloat(0f)
             .putFloat(0f)
@@ -486,9 +526,59 @@ internal fun rememberPrismPowerMenuGlassParams(): PrismGlassParams? {
 }
 
 /**
- * ROM-native single-pass HyperLight & Kyant0 liquid-glass modifier for SystemUI Compose elements
- * (QS tiles, brightness slider, volume panel, power menu).
+ * Pure geometric occlusion solver: intersects [vis] with [aperture] and [hostVis], then subtracts
+ * the occluding sibling plate [occluder] (e.g. Notification Center background scrim). Returns the
+ * unoccluded window rect, or `null` if completely occluded.
  */
+internal fun computeUnoccludedGlassRect(
+    vis: ComposeRect,
+    aperture: ComposeRect?,
+    hostVis: Rect?,
+    occluder: ComposeRect?,
+): ComposeRect? {
+    var effL = vis.left
+    var effT = vis.top
+    var effR = vis.right
+    var effB = vis.bottom
+
+    if (aperture != null) {
+        effL = max(effL, aperture.left)
+        effT = max(effT, aperture.top)
+        effR = min(effR, aperture.right)
+        effB = min(effB, aperture.bottom)
+    }
+
+    if (hostVis != null && !hostVis.isEmpty) {
+        effL = max(effL, hostVis.left.toFloat())
+        effT = max(effT, hostVis.top.toFloat())
+        effR = min(effR, hostVis.right.toFloat())
+        effB = min(effB, hostVis.bottom.toFloat())
+    }
+
+    if (effR - effL < 2f || effB - effT < 2f) return null
+
+    if (occluder != null && occluder.width > 4f && occluder.height > 4f) {
+        val horizOverlap = min(effR, occluder.right) - max(effL, occluder.left)
+        if (horizOverlap > (effR - effL) * 0.25f) {
+            val oT = occluder.top
+            val oB = occluder.bottom
+            if (oT <= effT + 1f && oB >= effB - 1f) {
+                // Fully covered behind the notification background plate.
+                return null
+            } else if (oT > effT && oT < effB && oB >= effB - 1f) {
+                // Plate covers the bottom portion -> clip bottom to plate's top edge.
+                effB = oT
+            } else if (oB > effT && oB < effB && oT <= effT + 1f) {
+                // Plate covers the top portion -> clip top to plate's bottom edge.
+                effT = oB
+            }
+        }
+    }
+
+    if (effR - effL < 2f || effB - effT < 2f) return null
+    return ComposeRect(effL, effT, effR, effB)
+}
+
 internal fun Modifier.prismQsElementGlass(shape: Shape): Modifier = composed {
     val params = rememberPrismQsGlassParams() ?: return@composed this
     prismSurfaceGlass(shape = shape, params = params)
@@ -507,6 +597,7 @@ internal fun Modifier.prismSurfaceGlass(
     val glassVisible = LocalSystemUiGlassVisible.current
     val alphaProvider = LocalSystemUiGlassAlpha.current
     val clipBoundsProvider = LocalSystemUiGlassClipBounds.current
+    val occluderProvider = LocalSystemUiGlassOccluder.current
     val densityObj = LocalDensity.current
     val density = densityObj.density
 
@@ -525,6 +616,7 @@ internal fun Modifier.prismSurfaceGlass(
                 return runCatching {
                     vr.createBackgroundBlurDrawable().apply {
                         setColor(AndroidColor.TRANSPARENT)
+                        setBlurRadius(0)
                         setVisible(false, false)
                         alpha = 0
                     }
@@ -535,6 +627,7 @@ internal fun Modifier.prismSurfaceGlass(
             }
             fun hide() {
                 drawable?.let {
+                    it.setBlurRadius(0)
                     it.setVisible(false, false)
                     it.alpha = 0
                 }
@@ -546,9 +639,6 @@ internal fun Modifier.prismSurfaceGlass(
         PrismWindowRegionGlass.syncWindow(hostView, params)
     }
 
-    // Critical: when glassVisible transitions false -> true (re-expanding QS after collapse),
-    // bump redrawTick AND invalidate hostView so drawWithContent always re-runs and restores
-    // any BackgroundBlurDrawable that was hidden during occlusion/collapse.
     LaunchedEffect(glassVisible, drawableHolder) {
         if (!glassVisible) {
             drawableHolder.hide()
@@ -589,7 +679,6 @@ internal fun Modifier.prismSurfaceGlass(
             }
         }
         .drawWithContent {
-            // Read redrawTick so visibility transitions always re-trigger drawWithContent.
             @Suppress("UNUSED_VARIABLE")
             val tick = redrawTick
 
@@ -603,10 +692,6 @@ internal fun Modifier.prismSurfaceGlass(
                 0f
             }
 
-            // Compute unoccluded local rectangle by intersecting:
-            // 1) Compose ancestor-clipped boundsInWindow
-            // 2) QS container aperture (LocalSystemUiGlassClipBounds)
-            // 3) Host View global visible rect (excludes off-screen / shade-occluded regions)
             var localL = 0
             var localT = 0
             var localR = wInt
@@ -616,42 +701,29 @@ internal fun Modifier.prismSurfaceGlass(
             val full = unclippedBounds
             val vis = clippedBounds
             if (full != null && vis != null && full.width > 1f && full.height > 1f) {
-                var effL = vis.left
-                var effT = vis.top
-                var effR = vis.right
-                var effB = vis.bottom
-
-                clipBoundsProvider()?.let { aperture ->
-                    effL = max(effL, aperture.left)
-                    effT = max(effT, aperture.top)
-                    effR = min(effR, aperture.right)
-                    effB = min(effB, aperture.bottom)
-                }
-
                 val hostVis = Rect()
-                if (hostView.getGlobalVisibleRect(hostVis) && !hostVis.isEmpty) {
-                    effL = max(effL, hostVis.left.toFloat())
-                    effT = max(effT, hostVis.top.toFloat())
-                    effR = min(effR, hostVis.right.toFloat())
-                    effB = min(effB, hostVis.bottom.toFloat())
-                } else {
-                    occluded = true
-                }
-
-                val visW = effR - effL
-                val visH = effB - effT
-                val areaRatio = (visW * visH) / max(full.width * full.height, 1f)
-                if (visW < 4f || visH < 4f || areaRatio < 0.04f) {
+                val hasHostVis = hostView.getGlobalVisibleRect(hostVis) && !hostVis.isEmpty
+                if (!hasHostVis) {
                     occluded = true
                 } else {
-                    val scaleX = w / full.width
-                    val scaleY = h / full.height
-                    localL = floor((effL - full.left) * scaleX).toInt().coerceIn(0, wInt)
-                    localT = floor((effT - full.top) * scaleY).toInt().coerceIn(0, hInt)
-                    localR = ceil((effR - full.left) * scaleX).toInt().coerceIn(localL, wInt)
-                    localB = ceil((effB - full.top) * scaleY).toInt().coerceIn(localT, hInt)
-                    if (localR - localL < 4 || localB - localT < 4) {
+                    val unoccluded = computeUnoccludedGlassRect(
+                        vis = vis,
+                        aperture = clipBoundsProvider(),
+                        hostVis = hostVis,
+                        occluder = occluderProvider(),
+                    )
+                    if (unoccluded == null) {
                         occluded = true
+                    } else {
+                        val scaleX = w / full.width
+                        val scaleY = h / full.height
+                        localL = floor((unoccluded.left - full.left) * scaleX).toInt().coerceIn(0, wInt)
+                        localT = floor((unoccluded.top - full.top) * scaleY).toInt().coerceIn(0, hInt)
+                        localR = ceil((unoccluded.right - full.left) * scaleX).toInt().coerceIn(localL, wInt)
+                        localB = ceil((unoccluded.bottom - full.top) * scaleY).toInt().coerceIn(localT, hInt)
+                        if (localR - localL < 2 || localB - localT < 2) {
+                            occluded = true
+                        }
                     }
                 }
             }
@@ -664,8 +736,6 @@ internal fun Modifier.prismSurfaceGlass(
                     }
                     val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
                     val rPx = resolveRadiusPx(w, h)
-                    // Flat-cut clipped edges against the occluding shade plate; preserve full
-                    // corner radius on all unclipped corners.
                     val tl = if (localT <= 1 && localL <= 1) rPx else 0f
                     val tr = if (localT <= 1 && localR >= wInt - 1) rPx else 0f
                     val bl = if (localB >= hInt - 1 && localL <= 1) rPx else 0f
@@ -697,12 +767,7 @@ private fun effectiveViewAlpha(view: View): Float {
 }
 
 /**
- * Optical liquid glass for individual notification cards (`NotificationBackgroundView`):
- * - Creates and maintains a per-view HWUI [BackgroundBlurDrawable] backed by
- *   [PrismWindowRegionGlass] so notification cards render real Kyant0 / HyperLight liquid glass
- *   (not just a border!).
- * - Respects all 4 independent top/bottom corner radii (`mCornerRadii[0, 2, 4, 6]`) for both the
- *   blur region AND the highlight rim path, fixing grouped notification top/bottom corner glitches.
+ * Optical liquid glass for individual notification cards (`NotificationBackgroundView`).
  */
 object PrismNotificationGlass {
     private val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -722,6 +787,7 @@ object PrismNotificationGlass {
     ) {
         fun hide() {
             drawable?.let {
+                it.setBlurRadius(0)
                 it.setVisible(false, false)
                 it.alpha = 0
             }
@@ -758,6 +824,7 @@ object PrismNotificationGlass {
         return runCatching {
             vr.createBackgroundBlurDrawable().apply {
                 setColor(AndroidColor.TRANSPARENT)
+                setBlurRadius(0)
                 setVisible(false, false)
                 alpha = 0
             }
@@ -771,7 +838,7 @@ object PrismNotificationGlass {
     fun isEnabled(): Boolean = PrismGlassConfig.qsEnabled()
 
     @JvmStatic
-    fun cardAlphaScale(): Float = if (PrismGlassConfig.qsEnabled()) 0.42f else 1f
+    fun cardAlphaScale(): Float = if (PrismGlassConfig.qsEnabled()) 0.36f else 1f
 
     @JvmStatic
     fun hideCardGlass(view: View) {
@@ -807,8 +874,6 @@ object PrismNotificationGlass {
 
         val maxR = min(w, h) * 0.5f
         val defaultR = min(params.cornerRadiusDp * density, maxR)
-        // Android GradientDrawable / NotificationBackgroundView mCornerRadii layout:
-        // [tlX, tlY, trX, trY, brX, brY, blX, blY]
         val tl = if (cornerRadii != null && cornerRadii.size >= 8) {
             cornerRadii[0].coerceIn(0f, maxR)
         } else {
@@ -830,7 +895,6 @@ object PrismNotificationGlass {
             br
         }
 
-        // 1. Sync single-pass Region Glass shader on the shade window & emit real blur region.
         if (!PrismWindowRegionGlass.isBound(view)) {
             PrismWindowRegionGlass.syncWindow(view, params)
         }
@@ -846,7 +910,6 @@ object PrismNotificationGlass {
             bd.draw(canvas)
         }
 
-        // 2. Draw crisp luminous highlight rim matching the exact 4-corner radii.
         val strength = if (params.isHyperLight) params.directionalLight else params.edgeHighlight
         if (strength > 0.01f) {
             runCatching {

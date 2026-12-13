@@ -106,6 +106,16 @@ fun VolumePanelSlider(
     val prismActiveColor = remember { VolumePanelStyle.prismActiveColor()?.let { Color(it) } }
     val prismInactiveColor = remember { VolumePanelStyle.prismInactiveColor()?.let { Color(it) } }
 
+    // When Prism liquid glass is enabled, keep inactive tracks translucent so backdrop refraction
+    // shines through instead of being painted over by an opaque solid track.
+    fun glassTrackPair(rawActive: Color, rawInactive: Color): Pair<Color, Color> =
+        if (prismGlassParams != null) {
+            rawActive.copy(alpha = (rawActive.alpha * 0.72f).coerceIn(0.35f, 0.78f)) to
+                rawInactive.copy(alpha = (rawInactive.alpha * 0.22f).coerceIn(0.10f, 0.28f))
+        } else {
+            rawActive to rawInactive
+        }
+
     val colors =
         when {
             isCos ->
@@ -120,8 +130,10 @@ fun VolumePanelSlider(
                     disabledInactiveTickColor = Color.Transparent,
                 )
             isMyUi -> {
-                val active = prismActiveColor ?: colorResource(R.color.volume_panel_myui_track_active)
-                val inactive = prismInactiveColor ?: colorResource(R.color.volume_panel_myui_track_inactive)
+                val (active, inactive) = glassTrackPair(
+                    prismActiveColor ?: colorResource(R.color.volume_panel_myui_track_active),
+                    prismInactiveColor ?: colorResource(R.color.volume_panel_myui_track_inactive),
+                )
                 SliderDefaults.colors(
                     activeTrackColor = active,
                     inactiveTrackColor = inactive,
@@ -134,8 +146,10 @@ fun VolumePanelSlider(
                 )
             }
             isOneUi -> {
-                val active = prismActiveColor ?: colorResource(R.color.volume_panel_oneui_track_active)
-                val inactive = prismInactiveColor ?: colorResource(R.color.volume_panel_oneui_track_inactive)
+                val (active, inactive) = glassTrackPair(
+                    prismActiveColor ?: colorResource(R.color.volume_panel_oneui_track_active),
+                    prismInactiveColor ?: colorResource(R.color.volume_panel_oneui_track_inactive),
+                )
                 SliderDefaults.colors(
                     activeTrackColor = active,
                     inactiveTrackColor = inactive,
@@ -148,8 +162,10 @@ fun VolumePanelSlider(
                 )
             }
             isPillStyle -> {
-                val active = prismActiveColor ?: colorResource(R.color.volume_panel_expandable_track_active)
-                val inactive = prismInactiveColor ?: colorResource(R.color.volume_panel_expandable_track_inactive)
+                val (active, inactive) = glassTrackPair(
+                    prismActiveColor ?: colorResource(R.color.volume_panel_expandable_track_active),
+                    prismInactiveColor ?: colorResource(R.color.volume_panel_expandable_track_inactive),
+                )
                 SliderDefaults.colors(
                     activeTrackColor = active,
                     inactiveTrackColor = inactive,
@@ -161,21 +177,29 @@ fun VolumePanelSlider(
                     disabledInactiveTickColor = inactive,
                 )
             }
-            isVolumeDialogVertical ->
+            isVolumeDialogVertical -> {
+                val inactive = MaterialTheme.colorScheme.surfaceContainerHighest.let {
+                    if (prismGlassParams != null) it.copy(alpha = 0.22f) else it
+                }
                 SliderDefaults.colors(
-                    activeTickColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledActiveTickColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledInactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    activeTickColor = inactive,
+                    inactiveTrackColor = inactive,
+                    disabledActiveTickColor = inactive,
+                    disabledInactiveTrackColor = inactive,
                 )
-            else ->
+            }
+            else -> {
+                val inactive = MaterialTheme.colorScheme.surfaceContainerHighest.let {
+                    if (prismGlassParams != null) it.copy(alpha = 0.22f) else it
+                }
                 SliderDefaults.colors(
                     activeTickColor = MaterialTheme.colorScheme.onPrimary,
                     inactiveTickColor = MaterialTheme.colorScheme.onSurface,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledActiveTickColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledInactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    inactiveTrackColor = inactive,
+                    disabledActiveTickColor = inactive,
+                    disabledInactiveTrackColor = inactive,
                 )
+            }
         }
 
     val collectedSliderStateModel by viewModel.state.collectAsStateWithLifecycle(null)
@@ -300,6 +324,13 @@ fun VolumePanelSlider(
                                         Modifier.border(1.dp, trackOutline, pillShape)
                                     }
                                 }
+                        } else if (prismGlassParams != null) {
+                            Modifier.clip(pillShape)
+                                .prismSurfaceGlass(
+                                    shape = pillShape,
+                                    params = prismGlassParams,
+                                    cornerRadiusOverrideDp = trackCornerSize.value,
+                                )
                         } else {
                             Modifier
                         },
@@ -471,7 +502,7 @@ fun VolumePanelSlider(
                     .clip(shape)
                     .then(
                         if (prismGlassParams != null) {
-                            Modifier.background(Color(0x30141414))
+                            Modifier.background(Color(0x1E141414))
                                 .prismSurfaceGlass(
                                     shape = shape,
                                     params = prismGlassParams,
