@@ -361,7 +361,7 @@ object PrismSystemTheme {
             File(File(ACTIVE, "shaders"), baseName),
             File(File(ACTIVE, "qs_panel"), baseName),
         )
-        val activeCanonical = runCatching { ACTIVE.canonicalFile }.getOrNull() ?: return null
+        val activeCanonical = runCatching { File(ACTIVE).canonicalFile }.getOrNull() ?: return null
         for (candidate in candidates) {
             if (!candidate.isFile) continue
             val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: continue
@@ -681,7 +681,7 @@ object PrismSystemTheme {
         val root =
             readJson(File(ACTIVE, "system"), "qs_panel.json")
                 ?: readJson(File(ACTIVE, "qs_panel"), "config.json")
-                ?: readJson(ACTIVE, "qs_panel.json")
+                ?: readJson(File(ACTIVE), "qs_panel.json")
                 ?: return null
         val layoutMode = root.optString("layoutMode", root.optString("preset", "stock")).trim().lowercase()
         if (layoutMode == "stock" && !root.optBoolean("enabled", false)) return null
@@ -790,7 +790,7 @@ object PrismSystemTheme {
         val root =
             readJson(File(ACTIVE, "system"), "notifications.json")
                 ?: readJson(File(ACTIVE, "notifications"), "config.json")
-                ?: readJson(ACTIVE, "notifications.json")
+                ?: readJson(File(ACTIVE), "notifications.json")
                 ?: return null
         val style = root.optString("style", "stock").trim().lowercase()
         if (style == "stock" && !root.optBoolean("enabled", false)) return null

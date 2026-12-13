@@ -124,7 +124,7 @@ constructor(
             _mediaEvent.update { event -> event?.copy(albumArt = drawable) }
         }
 
-        override fun onAppIconChanged(drawable: Drawable) {
+        override fun onAppIconChanged(drawable: Drawable?) {
             if (!listening || sessionAppIcon === drawable) return
             sessionAppIcon = drawable
             _mediaEvent.update { event -> event?.copy(appIcon = drawable) }

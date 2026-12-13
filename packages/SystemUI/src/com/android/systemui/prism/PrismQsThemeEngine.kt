@@ -1978,7 +1978,7 @@ private object PrismIcons {
                 lineTo(4f, 14.5f)
                 close()
                 moveTo(16f, 9f)
-                quadraticTo(18.5f, 12f, 16f, 15f)
+                quadTo(18.5f, 12f, 16f, 15f)
             }
         }
     }
@@ -1999,9 +1999,9 @@ private object PrismIcons {
                 lineTo(4f, 14.5f)
                 close()
                 moveTo(15.5f, 9f)
-                quadraticTo(17.8f, 12f, 15.5f, 15f)
+                quadTo(17.8f, 12f, 15.5f, 15f)
                 moveTo(18.5f, 6.5f)
-                quadraticTo(22f, 12f, 18.5f, 17.5f)
+                quadTo(22f, 12f, 18.5f, 17.5f)
             }
         }
     }
@@ -2065,7 +2065,7 @@ private object PrismIcons {
                 lineTo(17f, 10f)
                 curveTo(17f, 6.5f, 15.5f, 4f, 12f, 4f)
                 moveTo(10f, 19.5f)
-                quadraticTo(12f, 21f, 14f, 19.5f)
+                quadTo(12f, 21f, 14f, 19.5f)
             }
         }
     }

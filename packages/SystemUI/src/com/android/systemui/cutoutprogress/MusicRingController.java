@@ -45,7 +45,7 @@ public final class MusicRingController {
         mContext = context;
         mMainHandler = mainHandler;
         mRingView = ringView;
-        mHelper = MediaSessionManagerHelper.Companion.getInstance(context);
+        mHelper = MediaSessionManagerHelper.getInstance(context);
     }
 
     public void applySettings(CutoutProgressSettings settings) {

@@ -136,12 +136,7 @@ constructor(
     private var lastRingerMode = -1
     private var batteryJob: Job? = null
     private var readingsJob: Job? = null
-    private val currentDivider: Float by lazy {
-        context.resources
-            .getInteger(R.integer.config_currentInfoDivider)
-            .coerceAtLeast(1)
-            .toFloat()
-    }
+    private val currentDivider: Float = 1000f
 
     private var listening = false
     @Volatile private var lastClipboardToken: String? = null

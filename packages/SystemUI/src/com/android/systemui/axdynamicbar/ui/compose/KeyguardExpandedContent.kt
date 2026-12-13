@@ -709,7 +709,6 @@ private fun KeyguardMediaSeekBar(
                                 R.dimen.qs_media_seekbar_progress_stroke_width
                             ).toFloat()
                             setTint(accentArgb)
-                            drawRemainingLine = false
                             transitionEnabled = false
                             animate = false
                         }

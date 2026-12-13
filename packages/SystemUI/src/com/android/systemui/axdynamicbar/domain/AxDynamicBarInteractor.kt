@@ -226,24 +226,6 @@ constructor(
             }
         )
 
-        indicationController.addIndicationListener { type, text ->
-            val indicationType = mapIndicationType(type) ?: return@addIndicationListener
-            if (indicationType == IslandEvent.KeyguardIndication.IndicationType.BIOMETRIC &&
-                !settings.isKeyguardBiometricUnlockEventsActive()) {
-                return@addIndicationListener
-            }
-            if (text != null && text.isNotEmpty()) {
-                val event = IslandEvent.KeyguardIndication(
-                    text = text.toString(),
-                    indicationType = indicationType,
-                )
-                repository.updateIndicationEvent(event)
-                scheduleAutoDismiss(event)
-            } else {
-                repository.clearIndicationEvent(indicationType)
-            }
-        }
-
         applicationScope.launch {
             settings.isEnabled.collect { enabled ->
                 if (enabled) repository.startListening()
@@ -661,23 +643,4 @@ constructor(
             (events.size - 1).coerceAtLeast(0)
         )
     }
-
-    private fun mapIndicationType(type: Int): IslandEvent.KeyguardIndication.IndicationType? =
-        when (type) {
-            KeyguardIndicationController.AX_TYPE_BIOMETRIC ->
-                IslandEvent.KeyguardIndication.IndicationType.BIOMETRIC
-            KeyguardIndicationController.AX_TYPE_TRANSIENT ->
-                IslandEvent.KeyguardIndication.IndicationType.TRANSIENT
-            KeyguardIndicationController.AX_TYPE_TRUST ->
-                IslandEvent.KeyguardIndication.IndicationType.TRUST
-            KeyguardIndicationController.AX_TYPE_DISCLOSURE ->
-                IslandEvent.KeyguardIndication.IndicationType.DISCLOSURE
-            KeyguardIndicationController.AX_TYPE_OWNER_INFO ->
-                IslandEvent.KeyguardIndication.IndicationType.OWNER_INFO
-            KeyguardIndicationController.AX_TYPE_ALIGNMENT ->
-                IslandEvent.KeyguardIndication.IndicationType.ALIGNMENT
-            KeyguardIndicationController.AX_TYPE_PERSISTENT_UNLOCK ->
-                IslandEvent.KeyguardIndication.IndicationType.PERSISTENT_UNLOCK
-            else -> null
-        }
 }
