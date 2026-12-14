@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.framework.theme.SettingsSpace
 import com.android.settingslib.spa.framework.theme.SettingsTheme
@@ -36,6 +37,11 @@ import com.android.settingslib.spa.framework.theme.isSpaExpressiveEnabled
 @Composable
 fun Footer(footerText: String) {
     if (footerText.isEmpty()) return
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addInfo(title = footerText)
+        return
+    }
     Footer {
         SettingsBody(footerText)
     }

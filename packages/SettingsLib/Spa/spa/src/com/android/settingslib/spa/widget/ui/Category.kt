@@ -91,9 +91,15 @@ fun Category(
 ) {
     val collector = LocalPrismSpaCollector.current
     if (collector != null) {
-        collector.beginSection(title)
-        PrismSpaCaptureColumn(content = content)
-        collector.endSection()
+        if (title.isNullOrBlank()) {
+            collector.beginGroup(null)
+            PrismSpaCaptureColumn(content = content)
+            collector.endGroup()
+        } else {
+            collector.beginSection(title)
+            PrismSpaCaptureColumn(content = content)
+            collector.endSection()
+        }
         return
     }
     var displayTitle by remember { mutableStateOf(false) }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsDimension
 import com.android.settingslib.spa.framework.theme.SettingsOpacity.alphaForEnabled
 import com.android.settingslib.spa.framework.theme.SettingsSpace
@@ -47,6 +48,18 @@ internal fun TwoTargetPreference(
     icon: @Composable (() -> Unit)? = null,
     widget: @Composable () -> Unit,
 ) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        val onClickWithLog = wrapOnClickWithLog(primaryOnClick)
+        collector.addAction(
+            title = title,
+            subtitle = summary().toString(),
+            enabled = primaryEnabled(),
+            iconContent = icon,
+            onClick = onClickWithLog,
+        )
+        return
+    }
     Row(
         modifier =
             Modifier.fillMaxWidth()

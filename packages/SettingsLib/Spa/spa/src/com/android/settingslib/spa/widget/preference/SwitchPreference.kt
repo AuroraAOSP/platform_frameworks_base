@@ -103,6 +103,7 @@ internal fun SwitchPreference(model: SwitchPreferenceModel, modifier: Modifier) 
             subtitle = model.summary().toString(),
             checked = model.checked() == true,
             enabled = model.changeable(),
+            iconContent = model.icon,
             onCheckedChange = onChangeWithLog,
         )
         return

@@ -124,6 +124,7 @@ fun Preference(
             title = model.title,
             subtitle = model.summary().toString(),
             enabled = enabled,
+            iconContent = model.icon,
             onClick = onClickWithLog,
         )
         return

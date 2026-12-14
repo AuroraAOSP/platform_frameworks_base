@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 
 @Composable
 fun TwoTargetButtonPreference(
@@ -32,6 +33,18 @@ fun TwoTargetButtonPreference(
     buttonIconDescription: String,
     onButtonClick: () -> Unit
 ) {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        collector.addAction(
+            title = title,
+            subtitle = summary().toString(),
+            value = buttonIconDescription,
+            enabled = enabled,
+            iconContent = icon,
+            onClick = onClick ?: onButtonClick,
+        )
+        return
+    }
     TwoTargetPreference(
         title = title,
         summary = summary,

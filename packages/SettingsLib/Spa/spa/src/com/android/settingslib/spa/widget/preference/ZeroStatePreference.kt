@@ -52,11 +52,19 @@ import androidx.graphics.shapes.star
 import androidx.graphics.shapes.toPath
 import com.android.settingslib.spa.framework.theme.SettingsSize
 import com.android.settingslib.spa.framework.theme.SettingsSpace
+import com.android.settingslib.spa.framework.theme.LocalPrismSpaCollector
 import com.android.settingslib.spa.framework.theme.SettingsTheme
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ZeroStatePreference(icon: ImageVector, text: String = "", description: String = "") {
+    val collector = LocalPrismSpaCollector.current
+    if (collector != null) {
+        if (text.isNotBlank() || description.isNotBlank()) {
+            collector.addInfo(title = text.ifBlank { description }, value = if (text.isNotBlank()) description else "")
+        }
+        return
+    }
     val zeroStateShape = remember {
         RoundedPolygon.star(
             numVerticesPerRadius = 6,
