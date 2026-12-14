@@ -100,8 +100,10 @@ internal val PRISM_REGION_GLASS_SHADER = """
             float len = length(clamped);
             return sgn * (len > 0.0001 ? (clamped / len) : float2(0.0, 1.0));
         } else {
-            float gradX = step(cornerCoord.y, cornerCoord.x);
-            return sgn * float2(gradX, 1.0 - gradX);
+            float t = smoothstep(-2.5, 2.5, cornerCoord.x - cornerCoord.y);
+            float2 g = float2(t, 1.0 - t);
+            float len = length(g);
+            return sgn * (len > 0.0001 ? (g / len) : float2(0.7071, 0.7071));
         }
     }
 
@@ -156,7 +158,6 @@ internal val PRISM_REGION_GLASS_SHADER = """
         float2 origin = regionRect.xy;
         float2 size = max(regionRect.zw, float2(2.0));
         float2 halfSize = max(size * 0.5, float2(1.0));
-        float radius = min(regionMeta.x, min(halfSize.x, halfSize.y));
         float styleMode = regionMeta.w;
 
         float refractionAmount = optics.x;
@@ -170,8 +171,17 @@ internal val PRISM_REGION_GLASS_SHADER = """
 
         float2 localCoord = coord - origin;
         float2 centeredCoord = localCoord - halfSize;
+        // Per-corner radii (TL, TR, BR, BL) packed in reserved by SkiaRenderEngine;
+        // fall back to regionMeta.x when all four are zero.
+        float hasPerCorner = reserved.x + reserved.y + reserved.z + reserved.w;
+        float quadRadius = hasPerCorner > 0.01
+            ? (centeredCoord.x < 0.0
+                ? (centeredCoord.y < 0.0 ? reserved.x : reserved.w)
+                : (centeredCoord.y < 0.0 ? reserved.y : reserved.z))
+            : regionMeta.x;
+        float radius = clamp(quadRadius, 0.0, min(halfSize.x, halfSize.y));
         float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-        float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+        float gradRadius = clamp(max(radius * 1.5, refractionHeight), 1.0, min(halfSize.x, halfSize.y));
         float2 sdGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
         float insideDist = max(-sd, 0.0);
 
@@ -818,12 +828,16 @@ internal fun Modifier.prismSurfaceGlass(
                     val tr = if (localT <= 1 && localR >= wInt - 1) rPx else 0f
                     val bl = if (localB >= hInt - 1 && localL <= 1) rPx else 0f
                     val br = if (localB >= hInt - 1 && localR >= wInt - 1) rPx else 0f
+                    val wasHidden = !bd.isVisible || bd.alpha == 0
+                    bd.setVisible(true, false)
+                    bd.alpha = (liveAlpha * 255f).roundToInt().coerceIn(1, 255)
                     bd.setBlurRadius(blurPx)
                     bd.setCornerRadius(tl, tr, bl, br)
                     bd.setBounds(localL, localT, localR, localB)
-                    bd.alpha = (liveAlpha * 255f).roundToInt().coerceIn(1, 255)
-                    bd.setVisible(true, false)
                     bd.draw(drawContext.canvas.nativeCanvas)
+                    if (wasHidden) {
+                        hostView.postInvalidateOnAnimation()
+                    }
                 }
             } else {
                 drawableHolder.hide()
@@ -1136,14 +1150,18 @@ object PrismNotificationGlass {
         }
         val (_, bd) = obtainCardBlur(view)
         if (bd != null) {
+            val wasHidden = !bd.isVisible || bd.alpha == 0
             val blurPx = (params.blurRadiusDp * density).roundToInt().coerceIn(1, 64)
             bd.setColor(AndroidColor.TRANSPARENT)
+            bd.setVisible(true, false)
+            bd.alpha = (effAlpha * 255f).roundToInt().coerceIn(1, 255)
             bd.setBlurRadius(blurPx)
             bd.setCornerRadius(tl, tr, bl, br)
             bd.setBounds(bounds)
-            bd.alpha = (effAlpha * 255f).roundToInt().coerceIn(1, 255)
-            bd.setVisible(true, false)
             bd.draw(canvas)
+            if (wasHidden) {
+                view.postInvalidateOnAnimation()
+            }
             holder.activeInDisplayList = true
             holder.lastAlpha = effAlpha
         }
@@ -1159,13 +1177,15 @@ object PrismNotificationGlass {
                 sh.setFloatUniform("intensityScale", (strength * 0.55f * effAlpha).coerceIn(0f, 0.80f))
                 sh.setFloatUniform("dynamicBorder", if (params.isHyperLight && !params.dynamicBorder) 0f else 1f)
                 borderPaint.shader = sh
-                borderPaint.strokeWidth = (if (params.isHyperLight) params.borderThicknessDp else 0.75f) * density
+                val strokeW = (if (params.isHyperLight) params.borderThicknessDp else 0.75f) * density
+                borderPaint.strokeWidth = strokeW
+                val halfStroke = strokeW * 0.5f
 
-                radiiBuf[0] = tl; radiiBuf[1] = tl
-                radiiBuf[2] = tr; radiiBuf[3] = tr
-                radiiBuf[4] = br; radiiBuf[5] = br
-                radiiBuf[6] = bl; radiiBuf[7] = bl
-                borderRect.set(0f, 0f, w, h)
+                radiiBuf[0] = (tl - halfStroke).coerceAtLeast(0f); radiiBuf[1] = radiiBuf[0]
+                radiiBuf[2] = (tr - halfStroke).coerceAtLeast(0f); radiiBuf[3] = radiiBuf[2]
+                radiiBuf[4] = (br - halfStroke).coerceAtLeast(0f); radiiBuf[5] = radiiBuf[4]
+                radiiBuf[6] = (bl - halfStroke).coerceAtLeast(0f); radiiBuf[7] = radiiBuf[6]
+                borderRect.set(halfStroke, halfStroke, (w - halfStroke).coerceAtLeast(halfStroke), (h - halfStroke).coerceAtLeast(halfStroke))
                 borderPath.reset()
                 borderPath.addRoundRect(borderRect, radiiBuf, AndroidPath.Direction.CW)
 

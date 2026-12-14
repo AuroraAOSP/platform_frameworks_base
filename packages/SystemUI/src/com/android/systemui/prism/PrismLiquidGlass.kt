@@ -845,10 +845,21 @@ internal class PrismClockGlyphGlass {
 
     fun renderView(clockView: View, forceRebuildSdf: Boolean = false) {
         val params = PrismGlassConfig.paramsForLockClock()
-        if (params == null || !PrismGlassSupport.isClockGlassSettingEnabled(clockView.context) ||
-            !clockView.isAttachedToWindow
-        ) {
+        if (params == null || !PrismGlassSupport.isClockGlassSettingEnabled(clockView.context)) {
             hideLayerOnly()
+            return
+        }
+        if (!clockView.isAttachedToWindow) {
+            hideLayerOnly()
+            clockView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    renderView(v, forceRebuildSdf = true)
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                }
+            })
             return
         }
         if (giveUp) {

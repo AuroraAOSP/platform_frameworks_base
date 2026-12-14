@@ -41,6 +41,7 @@ constructor(
     @Main private val mainHandler: Handler,
     @Background private val backgroundExecutor: RepeatableExecutor,
     private val notificationMediaManager: NotificationMediaManager,
+    private val mediaSessionManager: MediaSessionManager,
     private val mediaOutputDialogManager: MediaOutputDialogManager,
     private val activityStarter: ActivityStarter,
 ) {
@@ -463,7 +464,7 @@ constructor(
         if (listening) return
         listening = true
         notificationMediaManager.addCallback(mediaListener)
-        MediaSessionManager.get().addListener(mediaSessionListener)
+        mediaSessionManager.addListener(mediaSessionListener)
         try {
             setActiveController(pickController(activeSessions(), null, null, null))
             systemMediaSessionManager.addOnActiveSessionsChangedListener(
@@ -481,7 +482,7 @@ constructor(
         listening = false
         stopProgressPolling()
         notificationMediaManager.removeCallback(mediaListener)
-        MediaSessionManager.get().removeListener(mediaSessionListener)
+        mediaSessionManager.removeListener(mediaSessionListener)
         try {
             systemMediaSessionManager.removeOnActiveSessionsChangedListener(sessionChangedListener)
         } catch (_: Exception) {}

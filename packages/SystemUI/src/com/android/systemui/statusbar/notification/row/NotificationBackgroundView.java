@@ -136,8 +136,21 @@ public class NotificationBackgroundView extends View implements Dumpable,
                         activeDrawable.setAlpha(Math.round(mDrawableAlpha * PrismNotificationGlass.cardAlphaScale()));
                     }
                     draw(canvas, activeDrawable);
-                    PrismNotificationGlass.drawCardOverlay(
-                            this, canvas, activeDrawable.getBounds(), mCornerRadii);
+                    Rect glassBounds = activeDrawable.getBounds();
+                    if (!mExpandAnimationRunning && glassBounds != null && !glassBounds.isEmpty()) {
+                        int cTop = Math.max(glassBounds.top, Math.round(clipTop));
+                        int cBot = Math.min(glassBounds.bottom, getActualHeight() - clipBottomAmount);
+                        if (cBot > cTop) {
+                            glassBounds = new Rect(glassBounds.left, cTop, glassBounds.right, cBot);
+                        } else {
+                            glassBounds = null;
+                        }
+                    }
+                    if (glassBounds != null) {
+                        PrismNotificationGlass.drawCardOverlay(this, canvas, glassBounds, mCornerRadii);
+                    } else {
+                        PrismNotificationGlass.hideCardGlass(this);
+                    }
                 }
                 canvas.restore();
                 return;
@@ -152,17 +165,33 @@ public class NotificationBackgroundView extends View implements Dumpable,
             if (mDrawDismissButtonCutout) {
                 canvas.clipPath(calculateDismissButtonCutoutPath(backgroundBounds));
             }
+            Rect clippedGlassBounds = backgroundBounds;
+            if (!mExpandAnimationRunning && clippedGlassBounds != null && !clippedGlassBounds.isEmpty()) {
+                int cTop = Math.max(clippedGlassBounds.top, Math.round(clipTop));
+                int cBot = Math.min(clippedGlassBounds.bottom, getActualHeight() - clipBottomAmount);
+                clippedGlassBounds = (cBot > cTop)
+                        ? new Rect(clippedGlassBounds.left, cTop, clippedGlassBounds.right, cBot)
+                        : null;
+            }
             if (mBackgroundBlurDrawable != null) {
                 mBackgroundBlurDrawable.setBounds(backgroundBounds);
                 mBackgroundBlurDrawable.draw(canvas);
-                PrismNotificationGlass.drawCardOverlay(this, canvas, backgroundBounds, mCornerRadii);
+                if (clippedGlassBounds != null) {
+                    PrismNotificationGlass.drawCardOverlay(this, canvas, clippedGlassBounds, mCornerRadii);
+                } else {
+                    PrismNotificationGlass.hideCardGlass(this);
+                }
             } else if (mBackground != null) {
                 if (PrismNotificationGlass.isEnabled()) {
                     mBackground.setAlpha(Math.round(mDrawableAlpha * PrismNotificationGlass.cardAlphaScale()));
                 }
                 mBackground.setBounds(backgroundBounds);
                 mBackground.draw(canvas);
-                PrismNotificationGlass.drawCardOverlay(this, canvas, backgroundBounds, mCornerRadii);
+                if (clippedGlassBounds != null) {
+                    PrismNotificationGlass.drawCardOverlay(this, canvas, clippedGlassBounds, mCornerRadii);
+                } else {
+                    PrismNotificationGlass.hideCardGlass(this);
+                }
             }
 
             canvas.restore();

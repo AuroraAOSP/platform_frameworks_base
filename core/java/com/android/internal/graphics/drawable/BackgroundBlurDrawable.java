@@ -132,6 +132,8 @@ public final class BackgroundBlurDrawable extends Drawable {
         boolean changed = super.setVisible(visible, restart);
         if (changed) {
             mVisible = visible;
+            updatePath();
+            invalidateSelf();
             mAggregator.onBlurDrawableUpdated(this);
         }
         return changed;
@@ -140,7 +142,12 @@ public final class BackgroundBlurDrawable extends Drawable {
     @Override
     public void setAlpha(int alpha) {
         if (mAlpha != alpha) {
+            boolean wasZero = (mAlpha == 0);
+            boolean isZero = (alpha == 0);
             mAlpha = alpha;
+            if (wasZero != isZero) {
+                updatePath();
+            }
             invalidateSelf();
             mAggregator.onBlurDrawableUpdated(this);
         }
@@ -237,10 +244,10 @@ public final class BackgroundBlurDrawable extends Drawable {
         mTmpRadii[1] = mCornerRadiusTLY;
         mTmpRadii[2] = mCornerRadiusTRX;
         mTmpRadii[3] = mCornerRadiusTRY;
-        mTmpRadii[4] = mCornerRadiusBLX;
-        mTmpRadii[5] = mCornerRadiusBLY;
-        mTmpRadii[6] = mCornerRadiusBRX;
-        mTmpRadii[7] = mCornerRadiusBRY;
+        mTmpRadii[4] = mCornerRadiusBRX;
+        mTmpRadii[5] = mCornerRadiusBRY;
+        mTmpRadii[6] = mCornerRadiusBLX;
+        mTmpRadii[7] = mCornerRadiusBLY;
         mRectPath.reset();
         if (getAlpha() == 0 || !isVisible()) {
             return;

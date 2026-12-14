@@ -96,10 +96,14 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import android.view.MotionEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import com.android.compose.ui.graphics.drawInOverlay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -198,21 +202,25 @@ internal fun Modifier.prismThemeCardShader(
     }
     val shader = remember(agslSource) { PrismThemeCardShaderCache.compile(agslSource) }
         ?: return@composed this
+    val hasResolution = remember(agslSource) { QS_UNIFORM_RESOLUTION.containsMatchIn(agslSource) }
+    val hasCorner = remember(agslSource) { QS_UNIFORM_CORNER.containsMatchIn(agslSource) }
+    val hasPress = remember(agslSource) { QS_UNIFORM_PRESS.containsMatchIn(agslSource) }
+    val hasAccent = remember(agslSource) { QS_UNIFORM_ACCENT.containsMatchIn(agslSource) }
     val density = LocalDensity.current.density
     val cornerPx = cornerRadiusDp * density
     this.graphicsLayer {
         if (size.width > 2f && size.height > 2f) {
-            runCatching {
-                if (agslSource.contains("resolution")) {
-                    shader.setFloatUniform("resolution", size.width, size.height)
-                }
-                if (agslSource.contains("corner")) {
-                    shader.setFloatUniform("corner", cornerPx)
-                }
-                if (agslSource.contains("press")) {
-                    shader.setFloatUniform("press", pressAmount)
-                }
-                if (agslSource.contains("accentColor")) {
+            if (hasResolution) {
+                runCatching { shader.setFloatUniform("resolution", size.width, size.height) }
+            }
+            if (hasCorner) {
+                runCatching { shader.setFloatUniform("corner", cornerPx) }
+            }
+            if (hasPress) {
+                runCatching { shader.setFloatUniform("press", pressAmount) }
+            }
+            if (hasAccent) {
+                runCatching {
                     shader.setFloatUniform(
                         "accentColor",
                         accentColor.red,
@@ -221,6 +229,8 @@ internal fun Modifier.prismThemeCardShader(
                         accentColor.alpha,
                     )
                 }
+            }
+            runCatching {
                 renderEffect =
                     AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
                         .asComposeRenderEffect()
@@ -228,6 +238,11 @@ internal fun Modifier.prismThemeCardShader(
         }
     }
 }
+
+private val QS_UNIFORM_RESOLUTION = Regex("""\buniform\s+\w+\s+resolution\b""")
+private val QS_UNIFORM_CORNER = Regex("""\buniform\s+\w+\s+corner\b""")
+private val QS_UNIFORM_PRESS = Regex("""\buniform\s+\w+\s+press\b""")
+private val QS_UNIFORM_ACCENT = Regex("""\buniform\s+\w+\s+accentColor\b""")
 
 /**
  * Windows 10 Mobile / MetroUI pointer-aware 3D perspective press tilt.
@@ -797,10 +812,12 @@ private fun MetroFlatBrightnessBar(
     var localFraction by remember(currentGamma) {
         mutableFloatStateOf(((currentGamma - minGamma).toFloat() / range).coerceIn(0f, 1f))
     }
+    val hostView = LocalView.current
     val autoEnabled by viewModel.isAutoBrightnessEnabled.collectAsState()
 
     Row(
         modifier = modifier
+            .then(if (viewModel.showMirror) Modifier.drawInOverlay() else Modifier)
             .height(44.dp)
             .background(Color(0xFF1F1F1F))
             .border(1.dp, Color(0xFF3A3A3A))
@@ -822,29 +839,46 @@ private fun MetroFlatBrightnessBar(
             modifier = Modifier
                 .weight(1f)
                 .height(24.dp)
+                .pointerInteropFilter { ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN ->
+                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
                 .pointerInput(minGamma, maxGamma) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            viewModel.setIsDragging(true)
-                            val f = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            localFraction = f
-                            val g = minGamma + (f * range).roundToInt()
-                            scope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(g))) }
-                        },
-                        onDragEnd = {
-                            viewModel.setIsDragging(false)
-                            val g = minGamma + (localFraction * range).roundToInt()
-                            scope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(g))) }
-                        },
-                        onDragCancel = { viewModel.setIsDragging(false) },
-                        onHorizontalDrag = { change, _ ->
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        viewModel.setIsDragging(true)
+                        val startF = (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        localFraction = startF
+                        scope.launch {
+                            viewModel.onDrag(Drag.Dragging(GammaBrightness(minGamma + (startF * range).roundToInt())))
+                        }
+                        var completed = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                completed = true
+                                break
+                            }
                             change.consume()
                             val f = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             localFraction = f
                             val g = minGamma + (f * range).roundToInt()
                             scope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(g))) }
-                        },
-                    )
+                        }
+                        viewModel.setIsDragging(false)
+                        if (completed) {
+                            val g = minGamma + (localFraction * range).roundToInt()
+                            scope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(g))) }
+                        }
+                    }
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -1393,10 +1427,12 @@ private fun ColorOSVerticalBrightnessSlider(
     var fraction by remember(currentGamma) {
         mutableFloatStateOf(((currentGamma - minGamma).toFloat() / range).coerceIn(0f, 1f))
     }
+    val hostView = LocalView.current
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
 
     Box(
         modifier = modifier
+            .then(if (viewModel.showMirror) Modifier.drawInOverlay() else Modifier)
             .prismThemeSurfaceGlass(
                 params = glassParams,
                 customAgslSource = regionGlassShader,
@@ -1404,29 +1440,46 @@ private fun ColorOSVerticalBrightnessSlider(
             )
             .clip(shape)
             .background(Color.White.copy(alpha = 0.10f), shape)
+            .pointerInteropFilter { ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN ->
+                        hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             .pointerInput(minGamma, maxGamma) {
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        viewModel.setIsDragging(true)
-                        val f = (1f - offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        fraction = f
-                        val g = minGamma + (f * range).roundToInt()
-                        scope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(g))) }
-                    },
-                    onDragEnd = {
-                        viewModel.setIsDragging(false)
-                        val g = minGamma + (fraction * range).roundToInt()
-                        scope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(g))) }
-                    },
-                    onDragCancel = { viewModel.setIsDragging(false) },
-                    onVerticalDrag = { change, _ ->
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    viewModel.setIsDragging(true)
+                    val startF = (1f - down.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    fraction = startF
+                    scope.launch {
+                        viewModel.onDrag(Drag.Dragging(GammaBrightness(minGamma + (startF * range).roundToInt())))
+                    }
+                    var completed = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            completed = true
+                            break
+                        }
                         change.consume()
                         val f = (1f - change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
                         fraction = f
                         val g = minGamma + (f * range).roundToInt()
                         scope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(g))) }
-                    },
-                )
+                    }
+                    viewModel.setIsDragging(false)
+                    if (completed) {
+                        val g = minGamma + (fraction * range).roundToInt()
+                        scope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(g))) }
+                    }
+                }
             },
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -1479,6 +1532,7 @@ private fun ColorOSVerticalVolumeSlider(
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
+    val hostView = LocalView.current
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
     Box(
         modifier = modifier
@@ -1489,18 +1543,33 @@ private fun ColorOSVerticalVolumeSlider(
             )
             .clip(shape)
             .background(Color.White.copy(alpha = 0.10f), shape)
+            .pointerInteropFilter { ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN ->
+                        hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             .pointerInput(audioManager, maxVol) {
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        val f = (1f - offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        fraction = f
-                        audioManager?.setStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            (f * maxVol).roundToInt(),
-                            0,
-                        )
-                    },
-                    onVerticalDrag = { change, _ ->
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val startF = (1f - down.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    fraction = startF
+                    audioManager?.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        (startF * maxVol).roundToInt(),
+                        0,
+                    )
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
                         change.consume()
                         val f = (1f - change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
                         fraction = f
@@ -1509,8 +1578,8 @@ private fun ColorOSVerticalVolumeSlider(
                             (f * maxVol).roundToInt(),
                             0,
                         )
-                    },
-                )
+                    }
+                }
             },
         contentAlignment = Alignment.BottomCenter,
     ) {

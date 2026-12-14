@@ -119,6 +119,7 @@ import com.android.systemui.brightness.ui.compose.BrightnessSliderContainer
 import com.android.systemui.brightness.ui.compose.ContainerColors
 import com.android.systemui.prism.LocalSystemUiGlassAlpha
 import com.android.systemui.prism.LocalSystemUiGlassClipBounds
+import com.android.systemui.prism.LocalSystemUiGlassOccluder
 import com.android.systemui.prism.LocalSystemUiGlassVisible
 import com.android.systemui.prism.PrismQuickQuickSettingsHost
 import com.android.systemui.prism.PrismQuickSettingsHost
@@ -212,6 +213,8 @@ constructor(
     private val locationTemp = IntArray(2)
     private var bottomBarPositionInRoot = IntRect(IntOffset(0, 0), 0)
     private var bottomContentPadding by mutableIntStateOf(0)
+    private var fancyClipState by mutableStateOf<Pair<Boolean, NotificationScrimClipParams>?>(null)
+    private var qsContainerVisible by mutableStateOf(true)
     private val containerView: FrameLayoutTouchPassthrough?
         get() = view as? FrameLayoutTouchPassthrough
 
@@ -298,6 +301,7 @@ constructor(
                 }
                 val effectiveGlassVisible =
                     viewModel.isQsVisibleAndAnyShadeExpanded &&
+                        qsContainerVisible &&
                         glassAllowedByTheme &&
                         viewModel.viewAlpha > 0.01f
                 CompositionLocalProvider(
@@ -306,6 +310,25 @@ constructor(
                         if (effectiveGlassVisible) viewModel.viewAlpha else 0f
                     },
                     LocalSystemUiGlassClipBounds provides { qsClipAperture },
+                    LocalSystemUiGlassOccluder provides {
+                        val clip = fancyClipState
+                        val frame = containerView
+                        if (clip != null && clip.first && frame != null && frame.isAttachedToWindow) {
+                            val params = clip.second
+                            if (params.bottom > params.top) {
+                                frame.getLocationInWindow(locationTemp)
+                                val winLeft = (locationTemp[0] - params.leftInset).toFloat()
+                                val winRight = (locationTemp[0] + frame.width + params.rightInset).toFloat()
+                                val winTop = locationTemp[1] - frame.translationY + params.top
+                                val winBottom = locationTemp[1] - frame.translationY + params.bottom
+                                androidx.compose.ui.geometry.Rect(winLeft, winTop, winRight, winBottom)
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                    },
                 ) {
                 Box(
                     modifier =
@@ -425,8 +448,13 @@ constructor(
         ) {
             scene(QuickSettings, alwaysCompose = true) {
                 LaunchedEffect(Unit) { viewModel.onQSOpen() }
+                val parentGlassVisible = LocalSystemUiGlassVisible.current
+                val qsSceneGlassVisible = parentGlassVisible && !sceneState.isIdle(QuickQuickSettings)
                 Element(QuickSettings.rootElementKey, Modifier) {
-                    CompositionLocalProvider(LocalQSTileStyle provides tileStyle) {
+                    CompositionLocalProvider(
+                        LocalQSTileStyle provides tileStyle,
+                        LocalSystemUiGlassVisible provides qsSceneGlassVisible,
+                    ) {
                         QuickSettingsElement()
                     }
                 }
@@ -434,10 +462,15 @@ constructor(
 
             scene(QuickQuickSettings, alwaysCompose = true) {
                 LaunchedEffect(Unit) { viewModel.onQQSOpen() }
+                val parentGlassVisible = LocalSystemUiGlassVisible.current
+                val qqsSceneGlassVisible = parentGlassVisible && !sceneState.isIdle(QuickSettings)
                 // Cannot pass the element modifier in because the top element has a `testTag`
                 // and this would overwrite it.
                 Element(QuickQuickSettings.rootElementKey, Modifier) {
-                    CompositionLocalProvider(LocalQSTileStyle provides tileStyle) {
+                    CompositionLocalProvider(
+                        LocalQSTileStyle provides tileStyle,
+                        LocalSystemUiGlassVisible provides qqsSceneGlassVisible,
+                    ) {
                         QuickQuickSettingsElement()
                     }
                 }
@@ -550,6 +583,7 @@ constructor(
 
     override fun setQsVisible(qsVisible: Boolean) {
         containerView?.qsVisible = qsVisible
+        qsContainerVisible = qsVisible
         viewModel.isQsVisible = qsVisible
     }
 
@@ -614,7 +648,7 @@ constructor(
         visible: Boolean,
         fullWidth: Boolean,
     ) {
-        containerView?.clipData =
+        val newClipData =
             visible to
                 NotificationScrimClipParams(
                     top,
@@ -623,6 +657,8 @@ constructor(
                     if (fullWidth) 0 else rightInset,
                     cornerRadius,
                 )
+        containerView?.clipData = newClipData
+        fancyClipState = newClipData
     }
 
     override fun isFullyCollapsed(): Boolean {
@@ -805,6 +841,8 @@ constructor(
                         }
                     }
                 val prismQsPanel = rememberPrismQsPanelSpec()
+                val qqsHostView = androidx.compose.ui.platform.LocalView.current
+                val qqsSettingsButton by viewModel.footerActionsViewModel.settings.collectAsState(initial = null)
                 val Tiles =
                     @Composable {
                         if (prismQsPanel != null) {
@@ -816,8 +854,12 @@ constructor(
                                 media = Media,
                                 listening = isListening,
                                 expansion = { viewModel.expansionState.progress },
-                                onExpandRequest = {},
-                                onOpenSettings = {},
+                                onExpandRequest = { viewModel.collapseExpandAccessibilityAction?.run() },
+                                onOpenSettings = {
+                                    qqsSettingsButton?.onClick?.invoke(
+                                        com.android.systemui.animation.Expandable.fromView(qqsHostView)
+                                    )
+                                },
                             )
                         } else {
                             QuickQuickSettings(
@@ -980,7 +1022,7 @@ constructor(
                                     listening = isListening,
                                     expansion = { viewModel.expansionState.progress },
                                     onEditClick = { containerViewModel.editModeViewModel.startEditing() },
-                                    onCollapseRequest = {},
+                                    onCollapseRequest = { viewModel.collapseExpandAccessibilityAction?.run() },
                                 )
                             } else {
                                 QuickSettingsLayout(

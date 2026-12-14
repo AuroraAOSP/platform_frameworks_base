@@ -233,7 +233,7 @@ class ClockStyle @JvmOverloads constructor(
         )
         if (!forHome) statusBarStateController.addCallback(statusBarStateListener)
         if (albumArtColorEnabled) {
-            MediaSessionManager.get().addListener(mediaDataListener)
+            runCatching { MediaSessionManager.get().addListener(mediaDataListener) }
         }
 
         isDozing = !forHome && statusBarStateController.isDozing
@@ -324,7 +324,7 @@ class ClockStyle @JvmOverloads constructor(
                 albumArtColorEnabled = TunerService.parseInteger(newValue, 0) != 0
                 when {
                     albumArtColorEnabled && !wasEnabled ->
-                        MediaSessionManager.get().addListener(mediaDataListener)
+                        runCatching { MediaSessionManager.get().addListener(mediaDataListener) }
                     !albumArtColorEnabled && wasEnabled -> {
                         runCatching { MediaSessionManager.get().removeListener(mediaDataListener) }
                         currentAlbumColor = null

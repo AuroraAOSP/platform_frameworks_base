@@ -6,6 +6,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
@@ -111,6 +114,27 @@ class PrismGlassStartable @Inject constructor(
             null,
             Context.RECEIVER_EXPORTED,
         )
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                PrismGlassConfig.reload()
+                PrismFluidClockConfig.reload()
+                PrismGlassSupport.refreshClockGlass()
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor("lock_screen_clock_liquid_glass"),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(PrismGlassConfig.SECURE_KEY),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+        }
     }
 
     companion object {

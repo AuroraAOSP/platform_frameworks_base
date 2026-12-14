@@ -192,6 +192,7 @@ private constructor(
 
     override fun onViewAttached() {
         clock = mView.requireViewById(R.id.clock)
+        com.android.systemui.prism.PrismClockReturnFlight.registerStatusBarClock(clock)
 
         addDarkReceivers()
 

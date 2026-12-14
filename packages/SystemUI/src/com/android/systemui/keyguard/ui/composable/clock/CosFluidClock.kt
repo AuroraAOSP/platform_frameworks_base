@@ -190,26 +190,29 @@ constructor(
             }
         }
 
-        // Trigger smooth fly-back whenever the Lockscreen/AOD overlay enters with a fresh Home snapshot.
+        // Trigger smooth fly-back whenever the Lockscreen/AOD overlay enters:
+        // - If a fresh Home clock snapshot exists, fly from Home clock -> Lockscreen clock.
+        // - Otherwise (user was in an app or on workspace page 2+), expand out from the top-left
+        //   StatusBar clock position -> Lockscreen clock.
+        var returnFromStatusBar by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            val snap = PrismClockReturnFlight.consumeSnapshotRect()
-                ?: launcherState.launcherSmartspaceState.value
-                    ?.takeIf { it.visibleOnScreen && !it.boundsOnScreen.isEmpty }
-                    ?.boundsOnScreen
-                    ?.let { Rect(it) }
-            if (snap != null) {
-                returnFromRect = snap
-                returnProgress = 1f
-                animate(
-                    initialValue = 1f,
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = RETURN_FLIGHT_MS, easing = FastOutSlowInEasing),
-                ) { v, _ ->
-                    returnProgress = v
-                }
-                returnFromRect = null
-                returnProgress = 0f
+            val fallbackHome = launcherState.launcherSmartspaceState.value
+                ?.takeIf { it.visibleOnScreen && !it.boundsOnScreen.isEmpty }
+                ?.boundsOnScreen
+            val origin = PrismClockReturnFlight.consumeReturnOrigin(context, fallbackHome)
+            returnFromRect = origin.rect
+            returnFromStatusBar = origin.fromStatusBar
+            returnProgress = 1f
+            animate(
+                initialValue = 1f,
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = RETURN_FLIGHT_MS, easing = FastOutSlowInEasing),
+            ) { v, _ ->
+                returnProgress = v
             }
+            returnFromRect = null
+            returnFromStatusBar = false
+            returnProgress = 0f
         }
 
         var clockTick by remember { mutableIntStateOf(0) }
@@ -324,10 +327,25 @@ constructor(
             val p = unlocking().coerceIn(0f, 1f)
 
             val rest = restPose(region, large, time, density, params)
-            val home = landing() ?: homePose(size.width, size.height, time, density, params)
+            val home = landing() ?: run {
+                val sbRect = PrismClockReturnFlight.getStatusBarClockRect(context)
+                val sbSize = sbRect.width() / FluidDigits.width(time, 1f).coerceAtLeast(0.1f)
+                val sbHeight = FluidDigits.stretchFor(sbRect.height().toFloat(), sbSize).coerceIn(1f, 1000f)
+                FluidClockPose(
+                    sbRect.left - screenOffset.x,
+                    sbRect.top - screenOffset.y,
+                    sbSize,
+                    sbHeight,
+                )
+            }
             val basePose = rest.lerp(home, params.followHandFactor * p)
             val retRect = returnFromRect
             val retP = returnProgress
+            val retAlphaScale = if (returnFromStatusBar && retP > 0.001f) {
+                ((1f - retP) / 0.22f).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
             val pose = if (retRect != null && retP > 0.001f && p <= 0.01f) {
                 val retSize = retRect.width() / FluidDigits.width(time, 1f).coerceAtLeast(0.1f)
                 val retHeight = FluidDigits.stretchFor(retRect.height().toFloat(), retSize).coerceIn(1f, 1000f)
@@ -345,18 +363,20 @@ constructor(
             val h = pose.height.roundToInt().coerceIn(1, 1000)
             val width = FluidDigits.width(time, pose.textSize)
             val bottom = pose.top + pose.textSize * FluidDigits.heightEm(pose.height)
-            lastDigits =
+            val liveDigits =
                 Rect(
                     (pose.left + screenOffset.x).roundToInt(),
                     (pose.top + screenOffset.y).roundToInt(),
                     (pose.left + width + screenOffset.x).roundToInt(),
                     (bottom + screenOffset.y).roundToInt(),
                 )
+            lastDigits = liveDigits
             lastHeight = h
             lastPose = pose
             lastTime = time
-            lastAlpha = a
+            lastAlpha = a * retAlphaScale
             lastTint = tint
+            latestSnapshot = Triple(Rect(liveDigits), time, tint)
 
             val dateSize = with(density) { (if (large) 17.sp else 14.sp).toPx() }
             datePaint.textSize = dateSize
@@ -496,15 +516,24 @@ constructor(
         return ColorUtils.HSLToColor(hsl)
     }
 
-    private companion object {
-        val LARGE_SIZE = 104.dp
-        val SMALL_SIZE = 68.dp
-        val HOME_SIZE = 84.dp
-        val LARGE_INSET = 18.dp
-        const val WHITE = -1
-        const val LAVENDER = 0xFFD9CCFF.toInt()
-        const val HANDOFF_TIMEOUT_MS = 180L
-        const val HANDOFF_FADE_MS = 100
-        const val RETURN_FLIGHT_MS = 360
+    companion object {
+        @Volatile
+        private var latestSnapshot: Triple<Rect, String, Int>? = null
+
+        fun consumeLatestSnapshot(): Triple<Rect, String, Int>? {
+            val snap = latestSnapshot
+            latestSnapshot = null
+            return snap
+        }
+
+        private val LARGE_SIZE = 104.dp
+        private val SMALL_SIZE = 68.dp
+        private val HOME_SIZE = 84.dp
+        private val LARGE_INSET = 18.dp
+        private const val WHITE = -1
+        private const val LAVENDER = 0xFFD9CCFF.toInt()
+        private const val HANDOFF_TIMEOUT_MS = 180L
+        private const val HANDOFF_FADE_MS = 100
+        private const val RETURN_FLIGHT_MS = 360
     }
 }

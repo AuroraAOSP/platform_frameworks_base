@@ -236,6 +236,7 @@ constructor(
             object : OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(p0: View) {
                     clock.events.onTimeFormatChanged(getTimeFormatKind())
+                    com.android.systemui.prism.PrismGlassSupport.attachToClock(clock.largeClock.view)
                 }
 
                 override fun onViewDetachedFromWindow(p0: View) {}

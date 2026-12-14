@@ -487,7 +487,18 @@ constructor(
             keyguardStateController.isKeyguardGoingAway &&
                 !statusBarStateController.leaveOpenOnKeyguardHide()
         ) {
-            prepareForInWindowLauncherAnimations()
+            if (canPerformInWindowLauncherAnimations()) {
+                prepareForInWindowLauncherAnimations()
+            } else {
+                // Unlocking directly into an app (not Launcher): fly the lockscreen clock smoothly
+                // into the top-left StatusBar clock position.
+                com.android.systemui.keyguard.ui.composable.clock.CosFluidClockFace
+                    .consumeLatestSnapshot()
+                    ?.let { (rect, timeText, tint) ->
+                        com.android.systemui.prism.PrismClockReturnFlight
+                            .startUnlockToStatusBarFlight(context, rect, timeText, tint)
+                    }
+            }
         }
 
         // If the keyguard is no longer going away and we were unlocking with in-window animations,
