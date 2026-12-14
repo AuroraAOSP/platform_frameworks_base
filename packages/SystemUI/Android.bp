@@ -480,6 +480,7 @@ android_library {
         "src/**/*.kt",
         "src/**/*.java",
         "src/**/I*.aidl",
+        "src/com/aurora/prism/windowing/*.aidl",
         "compose/features/src/**/*.kt",
         "compose/facade/enabled/src/**/*.kt",
     ] + select(product_variable("debuggable"), {

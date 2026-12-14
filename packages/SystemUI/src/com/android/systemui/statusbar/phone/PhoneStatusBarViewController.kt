@@ -34,6 +34,7 @@ import androidx.annotation.VisibleForTesting
 import com.android.systemui.Gefingerpoken
 import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.DisplayAware
 import com.android.systemui.plugins.DarkIconDispatcher
+import com.android.systemui.prism.PrismStatusBarController
 import com.android.systemui.res.R
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.scene.ui.view.WindowRootView
@@ -103,6 +104,7 @@ private constructor(
     private lateinit var clock: Clock
     private lateinit var startSideContainer: View
     private lateinit var endSideContainer: View
+    private var prismStatusBarController: PrismStatusBarController? = null
 
     private val shadeInvocationSplitRatio: Float =
         resources.getFloat(R.dimen.config_invocationGestureSplitRatio)
@@ -218,6 +220,7 @@ private constructor(
             STATUSBAR_EXTRA_PADDING_TOP,
             STATUSBAR_EXTRA_PADDING_END,
         )
+        prismStatusBarController = PrismStatusBarController(mView).also { it.attach() }
     }
 
     override fun onTuningChanged(key: String?, newValue: String?) {
@@ -322,6 +325,8 @@ private constructor(
         progressProvider?.setReadyToHandleTransition(false)
         configurationController.removeCallback(configurationListener)
         tunerService.removeTunable(this)
+        prismStatusBarController?.detach()
+        prismStatusBarController = null
     }
 
     init {

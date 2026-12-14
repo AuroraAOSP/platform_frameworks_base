@@ -34,6 +34,8 @@ import com.android.settingslib.graph.SignalDrawable
 import com.android.systemui.common.ui.binder.IconViewBinder
 import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.plugins.DarkIconDispatcher
+import com.android.systemui.prism.PrismParametricSignalDrawable
+import com.android.systemui.prism.PrismSystemTheme
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.StatusBarIconView
 import com.android.systemui.statusbar.StatusBarIconView.STATE_HIDDEN
@@ -67,6 +69,8 @@ object MobileIconBinder {
         val networkTypeContainer = view.requireViewById<FrameLayout>(R.id.mobile_type_container)
         val iconView = view.requireViewById<ImageView>(R.id.mobile_signal)
         val mobileDrawable = SignalDrawable(view.context)
+        var prismSignalDrawable: PrismParametricSignalDrawable? = null
+        var prismSignalSpec: PrismSystemTheme.StatusBarSignal? = null
         val roamingView = view.requireViewById<ImageView>(R.id.mobile_roaming)
         val roamingSpace = view.requireViewById<Space>(R.id.mobile_roaming_space)
         val endSideRoamingView = view.requireViewById<ImageView>(R.id.mobile_roaming_updated)
@@ -159,8 +163,22 @@ object MobileIconBinder {
                                             packedSignalDrawableState = packedSignalDrawableState,
                                             shouldRequestLayout = shouldRequestLayout,
                                         )
-                                    iconView.setImageDrawable(mobileDrawable)
-                                    mobileDrawable.level = packedSignalDrawableState
+                                    val sbSignal = PrismSystemTheme.statusBar()?.takeIf { it.enabled }?.signal
+                                    if (sbSignal != null && sbSignal.style != "native") {
+                                        if (prismSignalDrawable == null || prismSignalSpec != sbSignal) {
+                                            prismSignalSpec = sbSignal
+                                            prismSignalDrawable = PrismParametricSignalDrawable(view.context, sbSignal)
+                                        }
+                                        prismSignalDrawable?.updateState(
+                                            level = newIcon.level,
+                                            numLevels = newIcon.numberOfLevels,
+                                            exclamation = newIcon.showExclamationMark,
+                                        )
+                                        iconView.setImageDrawable(prismSignalDrawable)
+                                    } else {
+                                        iconView.setImageDrawable(mobileDrawable)
+                                        mobileDrawable.level = packedSignalDrawableState
+                                    }
                                     viewModel.verboseLogger?.logBinderSignalIconResult(
                                         parentView = view,
                                         subId = viewModel.subscriptionId,

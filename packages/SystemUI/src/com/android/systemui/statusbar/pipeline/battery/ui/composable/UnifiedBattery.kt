@@ -53,6 +53,8 @@ import androidx.compose.ui.util.fastFirst
 import androidx.compose.ui.util.fastFirstOrNull
 import com.android.systemui.common.ui.compose.load
 import com.android.systemui.compose.modifiers.sysuiResTag
+import com.android.systemui.prism.PrismParametricBattery
+import com.android.systemui.prism.PrismSystemTheme
 import com.android.systemui.statusbar.phone.domain.interactor.IsAreaDark
 import com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryColors
 import com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryFrame
@@ -185,6 +187,23 @@ fun UnifiedBattery(
             BatteryColors.DarkTheme.Default -> defaultColors ?: colors
             else -> colors
         }
+    }
+
+    val prismBattery = PrismSystemTheme.statusBar()?.takeIf { it.enabled }?.battery
+    if (prismBattery != null && prismBattery.style != "native") {
+        PrismParametricBattery(
+            level = viewModel.level ?: 0,
+            isCharging = viewModel.attribution != null && !viewModel.isFull,
+            isPowerSave = false,
+            colors = colorProvider(),
+            spec = prismBattery,
+            modifier = modifier.sysuiResTag(BatteryViewModel.TEST_TAG).onLayoutRectChanged {
+                relativeLayoutBounds ->
+                bounds =
+                    with(relativeLayoutBounds.boundsInScreen) { Rect(left, top, right, bottom) }
+            },
+        )
+        return
     }
 
     BatteryLayout(

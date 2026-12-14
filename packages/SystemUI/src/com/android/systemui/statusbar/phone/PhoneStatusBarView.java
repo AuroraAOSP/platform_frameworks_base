@@ -79,6 +79,11 @@ public class PhoneStatusBarView extends FrameLayout {
     private int mStatusBarPaddingStart = 0;
     private int mStatusBarPaddingTop = 0;
     private int mStatusBarPaddingEnd = 0;
+    @Nullable private Integer mPrismHeightDp = null;
+    @Nullable private Integer mPrismPadStartDp = null;
+    @Nullable private Integer mPrismPadTopDp = null;
+    @Nullable private Integer mPrismPadEndDp = null;
+    @Nullable private Integer mPrismPadBottomDp = null;
     private int mIslandWidthPx = 0;
     @Nullable
     private BiPredicate<Float, Float> mIslandHitTest;
@@ -319,8 +324,10 @@ public class PhoneStatusBarView extends FrameLayout {
         final int waterfallTopInset =
                 mDisplayCutout == null ? 0 : mDisplayCutout.getWaterfallInsets().top;
         ViewGroup.LayoutParams layoutParams = getLayoutParams();
-        mStatusBarHeight = SystemBarUtils.getStatusBarHeight(mContext);
-        layoutParams.height = mStatusBarHeight - waterfallTopInset;
+        mStatusBarHeight = mPrismHeightDp != null
+                ? convertToDip(mPrismHeightDp)
+                : SystemBarUtils.getStatusBarHeight(mContext);
+        layoutParams.height = Math.max(1, mStatusBarHeight - waterfallTopInset);
         updateSystemIconsContainerHeight();
         updatePaddings();
         setLayoutParams(layoutParams);
@@ -367,11 +374,16 @@ public class PhoneStatusBarView extends FrameLayout {
         int statusBarPaddingEnd = Math.max(0, getResources().getDimensionPixelSize(
                 R.dimen.status_bar_padding_end) + mStatusBarPaddingEnd);
 
+        int effectiveStart = mPrismPadStartDp != null ? convertToDip(mPrismPadStartDp) : statusBarPaddingStart;
+        int effectiveTop = mPrismPadTopDp != null ? convertToDip(mPrismPadTopDp) : statusBarPaddingTop;
+        int effectiveEnd = mPrismPadEndDp != null ? convertToDip(mPrismPadEndDp) : statusBarPaddingEnd;
+        int effectiveBottom = mPrismPadBottomDp != null ? convertToDip(mPrismPadBottomDp) : 0;
+
         findViewById(R.id.status_bar_contents).setPaddingRelative(
-                statusBarPaddingStart,
-                statusBarPaddingTop,
-                statusBarPaddingEnd,
-                0);
+                effectiveStart,
+                effectiveTop,
+                effectiveEnd,
+                effectiveBottom);
 
         findViewById(R.id.notification_lights_out)
                 .setPaddingRelative(0, statusBarPaddingStart, 0, 0);
@@ -432,6 +444,31 @@ public class PhoneStatusBarView extends FrameLayout {
                 insets.top,
                 insets.right,
                 getPaddingBottom());
+    }
+
+
+    public void setPrismStatusBarMetrics(
+            @Nullable Integer heightDp,
+            @Nullable Integer padStartDp,
+            @Nullable Integer padTopDp,
+            @Nullable Integer padEndDp,
+            @Nullable Integer padBottomDp) {
+        mPrismHeightDp = heightDp;
+        mPrismPadStartDp = padStartDp;
+        mPrismPadTopDp = padTopDp;
+        mPrismPadEndDp = padEndDp;
+        mPrismPadBottomDp = padBottomDp;
+        updateStatusBarHeight();
+        requestLayout();
+    }
+
+    public boolean hasCenterDisplayCutout() {
+        if (mDisplayCutout == null || mDisplayCutout.isEmpty()) return false;
+        if (mHasCornerCutoutFetcher != null && mHasCornerCutoutFetcher.fetchHasCornerCutout()) {
+            return false;
+        }
+        Rect top = mDisplayCutout.getBoundingRectTop();
+        return top != null && !top.isEmpty();
     }
 
     interface HasCornerCutoutFetcher {

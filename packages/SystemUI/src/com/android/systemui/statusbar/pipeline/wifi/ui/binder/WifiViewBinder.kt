@@ -26,7 +26,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.systemui.common.ui.binder.IconViewBinder
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.prism.PrismParametricWifiDrawable
+import com.android.systemui.prism.PrismSystemTheme
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.connectivity.WifiIcons
 import com.android.systemui.statusbar.StatusBarIconView
 import com.android.systemui.statusbar.StatusBarIconView.STATE_HIDDEN
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarViewBinding
@@ -70,6 +73,8 @@ object WifiViewBinder {
         val decorTint: MutableStateFlow<Int> = MutableStateFlow(viewModel.defaultColor)
 
         var isCollecting: Boolean = false
+        var prismWifiDrawable: PrismParametricWifiDrawable? = null
+        var prismWifiSpec: PrismSystemTheme.StatusBarWifi? = null
 
         view.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -96,7 +101,24 @@ object WifiViewBinder {
                     viewModel.wifiIcon.collect { wifiIcon ->
                         view.isVisible = wifiIcon is WifiIcon.Visible
                         if (wifiIcon is WifiIcon.Visible) {
-                            IconViewBinder.bind(wifiIcon.icon, iconView)
+                            val sbWifi = PrismSystemTheme.statusBar()?.takeIf { it.enabled }?.wifi
+                            if (sbWifi != null && sbWifi.style != "native") {
+                                if (prismWifiDrawable == null || prismWifiSpec != sbWifi) {
+                                    prismWifiSpec = sbWifi
+                                    prismWifiDrawable = PrismParametricWifiDrawable(view.context, sbWifi)
+                                }
+                                val fullIdx = WifiIcons.WIFI_FULL_ICONS.indexOf(wifiIcon.res)
+                                val noNetIdx = WifiIcons.WIFI_NO_INTERNET_ICONS.indexOf(wifiIcon.res)
+                                val level = when {
+                                    fullIdx >= 0 -> fullIdx
+                                    noNetIdx >= 0 -> noNetIdx
+                                    else -> 0
+                                }
+                                prismWifiDrawable?.updateState(level, noNetIdx >= 0)
+                                iconView.setImageDrawable(prismWifiDrawable)
+                            } else {
+                                IconViewBinder.bind(wifiIcon.icon, iconView)
+                            }
                         }
                     }
                 }
