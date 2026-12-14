@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.android.systemui.prism
 
+import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import android.os.VibrationEffect
 import android.util.Log
 import java.io.File
@@ -21,6 +23,7 @@ object PrismSystemTheme {
 
     const val ROOT = "/data/system/prism"
     const val ACTIVE = "$ROOT/active"
+    const val SECURE_MOTION_JSON = "aurora_prism_motion_json"
 
     private val safeModeFlag = File(ROOT, "safe_mode.flag")
     private val generationFile = File(ROOT, "generation.txt")
@@ -70,6 +73,42 @@ object PrismSystemTheme {
         val customBackgroundColor: String? = null,
         val foregroundScale: Float = 1.0f,
         val lifetimeMs: Int = 1200,
+    )
+
+    data class Appearance(
+        val enabled: Boolean = true,
+        val continuousCorners: Boolean = true,
+        val smoothness: Float = 0.6f,
+        val cornerRadiusDp: Float = 24f,
+        val applyToRecents: Boolean = true,
+        val applyToIcons: Boolean = true,
+        val applyToNotifications: Boolean = true,
+        val applyToQs: Boolean = true,
+        val applyToVolume: Boolean = true,
+    )
+
+    data class AssistCorners(
+        val enabled: Boolean = true,
+        val showOnHome: Boolean = true,
+        val showOnLockscreen: Boolean = true,
+        val strokeWidthDp: Float = 3.0f,
+        val lengthDp: Float = 22f,
+        val alpha: Float = 0.72f,
+    )
+
+    data class Navigation(
+        val enabled: Boolean = true,
+        val classicPill: Boolean = true,
+        val pillWidthDp: Float = 72f,
+        val pillHeightDp: Float = 2f,
+        val pillBottomMarginDp: Float = 6f,
+        val minInset1Px: Boolean = true,
+    )
+
+    data class PortraitVolume(
+        val enabled: Boolean = false,
+        val offsetDp: Float = 0f,
+        val lengthDp: Float = 0f,
     )
 
     data class VolumePanel(
@@ -249,6 +288,12 @@ object PrismSystemTheme {
     private var cachedHaptics: Haptics? = null
     private var cachedAmbientAod: AmbientAod? = null
     private var cachedSplashLayers: SplashLayers? = null
+    private var cachedAppearance: Appearance = Appearance()
+    private var cachedAssistCorners: AssistCorners = AssistCorners()
+    private var cachedNavigation: Navigation = Navigation()
+    private var cachedPortraitVolume: PortraitVolume = PortraitVolume()
+    private var cachedOverrideRaw: String = ""
+    private var lastOverrideCheck = 0L
     private var cachedVolumePanel: VolumePanel? = null
     private var cachedPowerMenu: PowerMenu? = null
     private var cachedBatteryBar: BatteryBar? = null
@@ -293,6 +338,87 @@ object PrismSystemTheme {
     fun splashLayers(): SplashLayers? {
         refreshIfNeeded()
         return cachedSplashLayers
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun appearance(context: Context? = null): Appearance {
+        refreshMotionWithOverride(context)
+        return cachedAppearance
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun assistCorners(context: Context? = null): AssistCorners {
+        refreshMotionWithOverride(context)
+        return cachedAssistCorners
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun navigation(context: Context? = null): Navigation {
+        refreshMotionWithOverride(context)
+        return cachedNavigation
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun portraitVolume(context: Context? = null): PortraitVolume {
+        refreshMotionWithOverride(context)
+        return cachedPortraitVolume
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun ambientAod(context: Context?): AmbientAod? {
+        refreshMotionWithOverride(context)
+        return cachedAmbientAod
+    }
+
+    private fun refreshMotionWithOverride(context: Context?) {
+        refreshIfNeeded()
+        if (safeModeFlag.exists()) {
+            cachedAppearance = Appearance()
+            cachedAssistCorners = AssistCorners()
+            cachedNavigation = Navigation()
+            cachedPortraitVolume = PortraitVolume()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (context != null && (lastOverrideCheck == 0L || now - lastOverrideCheck >= GENERATION_POLL_MS)) {
+            lastOverrideCheck = now
+            val raw = runCatching {
+                Settings.Secure.getString(
+                    context.applicationContext.contentResolver,
+                    SECURE_MOTION_JSON,
+                )?.trim().orEmpty()
+            }.getOrDefault("")
+            if (raw != cachedOverrideRaw) {
+                cachedOverrideRaw = raw
+                readMotion(raw)
+            }
+        }
+    }
+
+    private fun deepMerge(base: JSONObject, overlay: JSONObject): JSONObject {
+        val out = JSONObject()
+        val baseKeys = base.keys()
+        while (baseKeys.hasNext()) {
+            val k = baseKeys.next()
+            out.put(k, base.get(k))
+        }
+        val overKeys = overlay.keys()
+        while (overKeys.hasNext()) {
+            val k = overKeys.next()
+            val v = overlay.get(k)
+            val existing = out.opt(k)
+            if (v is JSONObject && existing is JSONObject) {
+                out.put(k, deepMerge(existing, v))
+            } else {
+                out.put(k, v)
+            }
+        }
+        return out
     }
 
     @Synchronized
@@ -496,15 +622,66 @@ object PrismSystemTheme {
         return if (interactions.isEmpty()) null else Haptics(interactions)
     }
 
-    private fun readMotion() {
+    private fun readMotion(overrideRaw: String = cachedOverrideRaw) {
         val activeDir = File(ACTIVE)
-        val root = readJson(activeDir, "motion.json")
-            ?: readJson(File(activeDir, "system"), "motion.json")
+        var root = if (isActive()) {
+            readJson(activeDir, "motion.json")
+                ?: readJson(File(activeDir, "system"), "motion.json")
+        } else null
+        if (overrideRaw.isNotEmpty() && !safeModeFlag.exists()) {
+            runCatching { JSONObject(overrideRaw) }.getOrNull()?.let { userObj ->
+                root = if (root == null) userObj else deepMerge(root!!, userObj)
+            }
+        }
         if (root == null) {
             cachedAmbientAod = null
             cachedSplashLayers = null
+            cachedAppearance = Appearance()
+            cachedAssistCorners = AssistCorners()
+            cachedNavigation = Navigation()
+            cachedPortraitVolume = PortraitVolume()
             return
         }
+        cachedAppearance = root!!.optJSONObject("appearance")?.let { o ->
+            Appearance(
+                enabled = o.optBoolean("enabled", true),
+                continuousCorners = o.optBoolean("continuousCorners", true),
+                smoothness = o.optDouble("smoothness", 0.6).toFloat().coerceIn(0f, 1f),
+                cornerRadiusDp = o.optDouble("cornerRadiusDp", 24.0).toFloat().coerceIn(0f, 48f),
+                applyToRecents = o.optBoolean("applyToRecents", true),
+                applyToIcons = o.optBoolean("applyToIcons", true),
+                applyToNotifications = o.optBoolean("applyToNotifications", true),
+                applyToQs = o.optBoolean("applyToQs", true),
+                applyToVolume = o.optBoolean("applyToVolume", true),
+            )
+        } ?: Appearance()
+        cachedAssistCorners = root!!.optJSONObject("assistCorners")?.let { o ->
+            AssistCorners(
+                enabled = o.optBoolean("enabled", true),
+                showOnHome = o.optBoolean("showOnHome", true),
+                showOnLockscreen = o.optBoolean("showOnLockscreen", true),
+                strokeWidthDp = o.optDouble("strokeWidthDp", 3.0).toFloat().coerceIn(1.5f, 6f),
+                lengthDp = o.optDouble("lengthDp", 22.0).toFloat().coerceIn(12f, 44f),
+                alpha = o.optDouble("alpha", 0.72).toFloat().coerceIn(0.15f, 1f),
+            )
+        } ?: AssistCorners()
+        cachedNavigation = root!!.optJSONObject("navigation")?.let { o ->
+            Navigation(
+                enabled = o.optBoolean("enabled", true),
+                classicPill = o.optBoolean("classicPill", true),
+                pillWidthDp = o.optDouble("pillWidthDp", 72.0).toFloat().coerceIn(40f, 160f),
+                pillHeightDp = o.optDouble("pillHeightDp", 2.0).toFloat().coerceIn(1.5f, 6f),
+                pillBottomMarginDp = o.optDouble("pillBottomMarginDp", 6.0).toFloat().coerceIn(2f, 18f),
+                minInset1Px = o.optBoolean("minInset1Px", true),
+            )
+        } ?: Navigation()
+        cachedPortraitVolume = root!!.optJSONObject("portraitVolume")?.let { o ->
+            PortraitVolume(
+                enabled = o.optBoolean("enabled", false),
+                offsetDp = o.optDouble("offsetDp", 0.0).toFloat().coerceIn(-160f, 160f),
+                lengthDp = o.optDouble("lengthDp", 0.0).toFloat().coerceIn(0f, 360f),
+            )
+        } ?: PortraitVolume()
         cachedAmbientAod = root.optJSONObject("ambientAod")?.let { o ->
             val rawTimeout = o.optInt("timeoutMs", 10_000)
             val timeout = if (rawTimeout <= 0) 0 else rawTimeout.coerceIn(3000, 60_000)

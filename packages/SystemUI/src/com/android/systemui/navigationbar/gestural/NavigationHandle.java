@@ -115,6 +115,21 @@ public class NavigationHandle extends View implements ButtonInterface {
             additionalWidth = mAdditionalWidthForAnimation * mPulseAnimationProgress;
         }
 
+        // AuroraOS: PixelMotionSuite v2.6 Classic Navigation Pill (Prism system.motion.v1)
+        com.android.systemui.prism.PrismSystemTheme.Navigation navCfg =
+                com.android.systemui.prism.PrismSystemTheme.navigation(getContext());
+        if (navCfg.getEnabled() && navCfg.getClassicPill()) {
+            float density = getResources().getDisplayMetrics().density;
+            float targetW = Math.min(getWidth(), navCfg.getPillWidthDp() * density) + additionalWidth;
+            float targetH = navCfg.getPillHeightDp() * density + additionalHeight;
+            float bottomMargin = navCfg.getPillBottomMarginDp() * density;
+            float x = (getWidth() - targetW) * 0.5f;
+            float y = Math.max(0f, navHeight - bottomMargin - targetH + (additionalHeight / 2f));
+            float adjustedRadius = targetH / 2f;
+            canvas.drawRoundRect(x, y, x + targetW, y + targetH, adjustedRadius, adjustedRadius, mPaint);
+            return;
+        }
+
         float height = mRadius * 2 + additionalHeight;
         float width = getWidth() + additionalWidth;
         float x = -additionalWidth;

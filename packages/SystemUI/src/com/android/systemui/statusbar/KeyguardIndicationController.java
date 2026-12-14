@@ -991,6 +991,14 @@ public class KeyguardIndicationController {
     public void setVisible(boolean visible) {
         mVisible = visible;
         mIndicationArea.setVisibility(visible ? VISIBLE : GONE);
+        if (mIndicationArea != null && mIndicationArea.getParent() instanceof ViewGroup) {
+            com.android.systemui.prism.PrismAssistCornerView assistView =
+                    com.android.systemui.prism.PrismAssistCornerView.attachTo(
+                            (ViewGroup) mIndicationArea.getParent());
+            if (assistView != null) {
+                assistView.updateForKeyguard(visible && !mDozing);
+            }
+        }
         if (visible) {
             // If this is called after an error message was already shown, we should not clear it.
             // Otherwise the error message won't be shown
@@ -1535,7 +1543,7 @@ public class KeyguardIndicationController {
                 return;
             }
             final boolean fpAuthFailed = biometricSourceType == FINGERPRINT
-                    && msgId == BIOMETRIC_HELP_FINGERPRINT_NOT_RECOGNIZED; // ran matcher & failed
+                    && msgId == BIOMETRIC_HELP_FINGERPRINT_NOT_RECOGNIZED; // ran through matcher & failed
             final boolean isUnlockWithFingerprintPossible = canUnlockWithFingerprint();
             final boolean isCoExFaceAcquisitionMessage =
                     faceAuthSoftError && isUnlockWithFingerprintPossible;

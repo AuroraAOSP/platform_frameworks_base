@@ -172,11 +172,10 @@ constructor(
                         }
                     face.largeClock.events.onTimeTick()
                     clock = face
-                    val lockscreen = clockInteractor.currentClock.value?.largeClock?.view
-                    val size =
-                        lockscreen?.takeIf { it.width > 0 }?.let { it.width to it.height }
+                    // Do not inherit transient lockscreen largeClock view dimensions (which may be
+                    // shrunk/padded by notifications or AOD); let FitFrame measure cleanly and crop.
                     (face.largeClock.view.parent as? ViewGroup)?.removeView(face.largeClock.view)
-                    frame.show(face.largeClock.view, size) { face.largeClock.view }
+                    frame.show(face.largeClock.view, null) { face.largeClock.view }
                 }
             }
             sendState()
@@ -303,11 +302,46 @@ constructor(
             val clock = content() ?: return null
             if (clock.width <= 0 || clock.height <= 0) return null
             return runCatching {
-                    Bitmap.createBitmap(clock.width, clock.height, Bitmap.Config.ARGB_8888).also {
+                    val raw = Bitmap.createBitmap(clock.width, clock.height, Bitmap.Config.ARGB_8888).also {
                         clock.draw(Canvas(it))
                     }
+                    trimTransparentBounds(raw, padPx = 4)
                 }
                 .getOrNull()
+        }
+
+        private fun trimTransparentBounds(src: Bitmap, padPx: Int): Bitmap {
+            val w = src.width
+            val h = src.height
+            if (w <= 2 || h <= 2) return src
+            val pixels = IntArray(w * h)
+            src.getPixels(pixels, 0, w, 0, 0, w, h)
+            var minX = w
+            var minY = h
+            var maxX = -1
+            var maxY = -1
+            for (y in 0 until h) {
+                val row = y * w
+                for (x in 0 until w) {
+                    if ((pixels[row + x] ushr 24) > 8) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < minX || maxY < minY) return src
+            val l = (minX - padPx).coerceAtLeast(0)
+            val t = (minY - padPx).coerceAtLeast(0)
+            val r = (maxX + 1 + padPx).coerceAtMost(w)
+            val b = (maxY + 1 + padPx).coerceAtMost(h)
+            val cw = r - l
+            val ch = b - t
+            if (cw <= 0 || ch <= 0 || (l == 0 && t == 0 && cw == w && ch == h)) return src
+            val cropped = Bitmap.createBitmap(src, l, t, cw, ch)
+            src.recycle()
+            return cropped
         }
     }
 
