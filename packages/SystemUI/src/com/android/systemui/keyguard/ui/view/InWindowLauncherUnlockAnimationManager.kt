@@ -31,6 +31,7 @@ import com.android.systemui.keyguard.shared.model.ClockSize
 import com.android.systemui.keyguard.ui.binder.InWindowLauncherAnimationViewBinder
 import com.android.systemui.keyguard.ui.viewmodel.InWindowLauncherAnimationViewModel
 import com.android.systemui.prism.LockscreenClockFace
+import com.android.systemui.prism.PrismClockReturnFlight
 import com.android.systemui.prism.PrismGlassSupport
 import com.android.systemui.shared.system.smartspace.ILauncherUnlockAnimationController
 import com.android.systemui.shared.system.smartspace.ISysuiUnlockAnimationController
@@ -138,11 +139,29 @@ constructor(
 
     private fun prepareLauncher(launcher: ILauncherUnlockAnimationController) {
         val handoff = handoff()
-        launcher.prepareForUnlock(
-            handoff != null,
-            handoff?.bounds ?: Rect(),
-            handoff?.fontHeight ?: 0,
-        )
+        if (handoff != null) {
+            PrismClockReturnFlight.broadcastStatusBarClockSnapshot(force = true)
+            launcher.prepareForUnlock(
+                true,
+                handoff.bounds,
+                handoff.fontHeight,
+            )
+            return
+        }
+        // Lockscreen clock is not visible (e.g. unlocking from PrimaryBouncer where lockscreen
+        // clock faded out to alpha = 0f): hand off the real StatusBar R.id.clock rect with
+        // sentinel fontHeight = -2 so Launcher can fly StatusBar -> Home Clock Widget if present.
+        if (clockFace?.cosUnlock == true) {
+            PrismClockReturnFlight.broadcastStatusBarClockSnapshot(force = true)
+            val sbRect = PrismClockReturnFlight.getStatusBarClockRect(lockscreenSmartspace?.context)
+            launcher.prepareForUnlock(
+                true,
+                sbRect,
+                PrismClockReturnFlight.FONT_HEIGHT_FROM_STATUS_BAR,
+            )
+            return
+        }
+        launcher.prepareForUnlock(false, Rect(), 0)
     }
 
     private fun handoff(): LockscreenClockFace.Handoff? {
@@ -158,6 +177,7 @@ constructor(
 
     private fun handoff(view: View, fontHeight: Int): LockscreenClockFace.Handoff? {
         if (!isVisiblyAttached(view) || view.width == 0 || view.height == 0) return null
+        if (effectiveAlpha(view) <= 0.05f) return null
         val origin = IntArray(2).also { view.getLocationOnScreen(it) }
         var scaleX = 1f
         var scaleY = 1f
@@ -175,6 +195,17 @@ constructor(
                 origin[1] + (view.height * scaleY).roundToInt(),
             )
         return LockscreenClockFace.Handoff(bounds, fontHeight)
+    }
+
+    private fun effectiveAlpha(view: View): Float {
+        var alpha = 1f
+        var v: View? = view
+        while (v != null) {
+            alpha *= v.alpha
+            if (alpha <= 0.05f) return alpha
+            v = v.parent as? View
+        }
+        return alpha
     }
 
     private fun isVisiblyAttached(view: View): Boolean {
@@ -268,17 +299,19 @@ constructor(
         startDelay: Long = UNLOCK_START_DELAY,
     ) {
         if (unlocked && interactor.startedUnlockAnimation.value) return
-        val handoff = unlocked && handoff() != null
+        val hasLockClockHandoff = unlocked && handoff() != null
+        val canStatusBarHandoff = unlocked && !hasLockClockHandoff && clockFace?.cosUnlock == true
+        val needsClockPrepare = hasLockClockHandoff || canStatusBarHandoff
         val alreadyPrepared = preparedForUnlock
-        if (!preparedForUnlock && handoff) {
+        if (!preparedForUnlock && needsClockPrepare) {
             prepareForUnlock()
         }
         if (preparedForUnlock) {
             try {
                 launcherAnimationController?.let { launcher ->
-                    if (handoff) {
+                    if (needsClockPrepare) {
                         if (alreadyPrepared) prepareLauncher(launcher)
-                        handOffClock()
+                        if (hasLockClockHandoff) handOffClock()
                     }
                     launcher.playUnlockAnimation(unlocked, duration, startDelay)
                     interactor.setStartedUnlockAnimation(true)
