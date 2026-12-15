@@ -148,7 +148,7 @@ public final class AuroraDisplayOpticsMath {
      * Only clamps when requestedBacklight is in (0, threshold).
      */
     public static float computePseudoDcBacklight(float requestedBacklight, float threshold) {
-        if (Float.isNaN(requestedBacklight) || requestedBacklight <= 0.0f) {
+        if (Float.isNaN(requestedBacklight) || requestedBacklight < 0.0f) {
             return requestedBacklight;
         }
         final float clampedThreshold = clamp(threshold, 0.05f, 1.00f);
@@ -177,7 +177,7 @@ public final class AuroraDisplayOpticsMath {
             float gamma,
             float minScale,
             boolean linearColorSpace) {
-        if (Float.isNaN(requestedBacklight) || requestedBacklight <= 0.0f) {
+        if (Float.isNaN(requestedBacklight) || requestedBacklight < 0.0f) {
             return 1.0f;
         }
         final float clampedThreshold = clamp(threshold, 0.05f, 1.00f);

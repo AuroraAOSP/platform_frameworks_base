@@ -196,6 +196,8 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
     @GuardedBy("mLock")
     private float mLastRequestedBacklight = PowerManager.BRIGHTNESS_MAX;
     @GuardedBy("mLock")
+    private float mLastCalibBacklight = PowerManager.BRIGHTNESS_MAX;
+    @GuardedBy("mLock")
     private float mLastHwBacklight = PowerManager.BRIGHTNESS_MAX;
     @GuardedBy("mLock")
     private float mLastDcScale = 1.0f;
@@ -233,7 +235,8 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
                 && mDisplayManager == null) {
             mDisplayManager = mContext.getSystemService(DisplayManager.class);
             if (mDisplayManager != null && !mDisplayListenerRegistered) {
-                mDisplayManager.registerDisplayListener(mDisplayListener, mHandler);
+                mDisplayManager.registerDisplayListener(
+                        mDisplayListener, mHandler, DisplayManager.EVENT_TYPE_DISPLAY_REFRESH_RATE);
                 mDisplayListenerRegistered = true;
                 updateCurrentRefreshRate();
             }
@@ -290,6 +293,16 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
         mObserver = new ContentObserver(mHandler) {
             @Override
             public void onChange(boolean selfChange, @Nullable Uri uri) {
+                if (uri != null && Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED
+                        .equals(uri.getLastPathSegment())) {
+                    final boolean rbcActive = Settings.Secure.getIntForUser(
+                            cr, Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED, 0, userId) != 0;
+                    if (rbcActive && Settings.Secure.getIntForUser(
+                            cr, KEY_EXTRA_DIM_ENABLED, 0, userId) != 0) {
+                        Settings.Secure.putIntForUser(cr, KEY_EXTRA_DIM_ENABLED, 0, userId);
+                    }
+                    return;
+                }
                 reloadSettingsAndApply(userId);
             }
         };
@@ -300,6 +313,7 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
                 KEY_DC_R, KEY_DC_G, KEY_DC_B, KEY_DC_CCT, KEY_DC_TINT, KEY_DC_SAT,
                 KEY_DC_COLOR_BLEND, KEY_COMPARE_BYPASS,
                 KEY_EXTRA_DIM_ENABLED, KEY_EXTRA_DIM_INTENSITY, KEY_EXTRA_DIM_MIN_FLOOR,
+                Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED,
                 KEY_CALIB_ENABLED, KEY_CALIB_HZ_ENABLED, KEY_CALIB_BRIGHTNESS_ENABLED,
                 KEY_CALIB_HZ_PROFILES, KEY_CALIB_BRIGHTNESS_CURVE
         };
@@ -312,6 +326,7 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
     }
 
     private void probeHardwareDcNode() {
+        writeHardwareDcNodeLockedSafe(false);
         String custom;
         synchronized (mLock) {
             custom = mCustomHwNode;
@@ -418,6 +433,12 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             mBrightnessCurve = AuroraDisplayOpticsMath.parseBrightnessCurve(curveRaw);
 
             refreshCallback = mDefaultDisplayRefreshCallback;
+        }
+
+        if (extraDimEnabled && Settings.Secure.getIntForUser(
+                cr, Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED, 0, userId) != 0) {
+            Settings.Secure.putIntForUser(
+                    cr, Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED, 0, userId);
         }
 
         if (customNodeChanged) {
@@ -531,11 +552,13 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             return false;
         }
 
-        final boolean isScreenOn = (screenState == Display.STATE_ON)
+        final boolean isDisplayStateOn = (screenState == Display.STATE_ON);
+        final boolean isScreenOn = isDisplayStateOn
                 && !Float.isNaN(requestedBacklight)
-                && requestedBacklight > 0.0f;
+                && requestedBacklight >= PowerManager.BRIGHTNESS_MIN;
 
         final boolean useCtmDc;
+        final boolean useHwDc;
         final float threshold;
         final float minScale;
         final float gamma;
@@ -543,17 +566,25 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
         final boolean dcColorBlend;
         final boolean bypassDcColor;
         final boolean brightnessChangedSignificantly;
+        final boolean stateChangedToOrFromOn;
         final boolean calibActive;
+        final boolean extraDimEnabled;
 
         synchronized (mLock) {
+            final boolean wasDisplayStateOn = (mLastScreenState == Display.STATE_ON);
+            stateChangedToOrFromOn = (wasDisplayStateOn != isDisplayStateOn);
             mLastScreenState = screenState;
             brightnessChangedSignificantly = isScreenOn
-                    && Math.abs(requestedBacklight - mLastRequestedBacklight) >= 0.002f;
+                    && Math.abs(requestedBacklight - mLastCalibBacklight) >= 0.002f;
             if (isScreenOn) {
                 mLastRequestedBacklight = requestedBacklight;
+                if (brightnessChangedSignificantly) {
+                    mLastCalibBacklight = requestedBacklight;
+                }
             }
             final boolean bypassDcAll = (mCompareBypass & BYPASS_DC_ALL) != 0;
             useCtmDc = isScreenOn && !bypassDcAll && shouldUseCtmPseudoDcLocked();
+            useHwDc = isScreenOn && !bypassDcAll && shouldUseHardwareDcLocked();
             threshold = mDcThreshold;
             minScale = mDcMinScale;
             gamma = mDcGamma;
@@ -566,6 +597,23 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             dcColorBlend = mDcColorBlend;
             bypassDcColor = (mCompareBypass & BYPASS_DC_COLOR) != 0;
             calibActive = mCalibEnabled && mCalibBrightnessEnabled;
+            extraDimEnabled = mExtraDimEnabled;
+        }
+
+        if (stateChangedToOrFromOn) {
+            if (!isDisplayStateOn) {
+                setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_EXTRA_DIM, null);
+                setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_COLOR_CALIBRATION, null);
+                writeHardwareDcNodeLockedSafe(false);
+            } else {
+                applyExtraDimMatrix();
+                applyCalibrationMatrix();
+                if (useHwDc) {
+                    writeHardwareDcNodeLockedSafe(true);
+                }
+            }
+        } else if (extraDimEnabled && !isDisplayStateOn) {
+            setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_EXTRA_DIM, null);
         }
 
         boolean modified = false;
@@ -578,7 +626,8 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             if (requestedBacklight < threshold) {
                 hwBacklight = AuroraDisplayOpticsMath.computePseudoDcBacklight(
                         requestedBacklight, threshold);
-                if (!Float.isNaN(requestedSdrBacklight) && requestedSdrBacklight > 0.0f
+                if (!Float.isNaN(requestedSdrBacklight)
+                        && requestedSdrBacklight >= PowerManager.BRIGHTNESS_MIN
                         && requestedSdrBacklight < threshold) {
                     hwSdrBacklight = threshold;
                 }
@@ -594,8 +643,9 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
                     : AuroraDisplayOpticsMath.buildPseudoDcMatrix(
                             dcScale, dcR, dcG, dcB, dcCct, dcTint, dcSat, dcColorBlend);
             setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_DC_DIMMING, dcMatrix);
-        } else {
-            // Screen is off/doze or CTM Pseudo-DC disabled -> never hold a dark DC matrix.
+        } else if (!isDisplayStateOn || !shouldUseCtmPseudoDcLocked() || (mCompareBypass & BYPASS_DC_ALL) != 0) {
+            // Only clear DC matrix when leaving STATE_ON or when DC is disabled/bypassed;
+            // avoid clearing it mid-ColorFade while panel backlight is still on.
             setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_DC_DIMMING, null);
         }
 
@@ -606,7 +656,7 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
             mLastDcScale = dcScale;
         }
 
-        if (calibActive && brightnessChangedSignificantly) {
+        if (isDisplayStateOn && calibActive && brightnessChangedSignificantly) {
             applyCalibrationMatrix();
         }
         if (brightnessChangedSignificantly || modified) {
@@ -655,12 +705,14 @@ public final class AuroraDisplayOpticsController implements AuroraDisplayOpticsI
         final boolean enabled;
         final int intensity;
         final int minFloor;
+        final boolean isStateOn;
         synchronized (mLock) {
             enabled = mExtraDimEnabled;
             intensity = mExtraDimIntensity;
             minFloor = mExtraDimMinFloor;
+            isStateOn = mLastScreenState == Display.STATE_UNKNOWN || mLastScreenState == Display.STATE_ON;
         }
-        if (!enabled) {
+        if (!enabled || !isStateOn) {
             setColorMatrix(LEVEL_COLOR_MATRIX_AURORA_EXTRA_DIM, null);
             synchronized (mLock) {
                 mLastExtraDimScale = 1.0f;
