@@ -16,10 +16,12 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -174,17 +176,25 @@ constructor(
         val view = LocalView.current
         val params = motionParams
 
-        // Screen-off return-flight state: morphs clock from Home rect back to Lockscreen/AOD rect.
+        // Screen-off return-flight state: morphs clock from Home rect or StatusBar back to Lockscreen/AOD.
         var returnFromRect by remember { mutableStateOf<Rect?>(null) }
         var returnProgress by remember { mutableFloatStateOf(0f) }
+        var returnFromStatusBar by remember { mutableStateOf(false) }
 
         DisposableEffect(Unit) {
             handedOff = false
             onDispose {
                 handedOff = false
+                if (lastAlpha <= 0.05f) {
+                    clearLatestSnapshot()
+                }
                 lastDigits = null
                 lastPose = null
+                if (returnFromStatusBar) {
+                    PrismClockReturnFlight.setStatusBarClockFlightHidden(false)
+                }
                 returnFromRect = null
+                returnFromStatusBar = false
                 returnProgress = 0f
                 PrismGlassSupport.releaseFluidClockGlyphs()
             }
@@ -192,9 +202,8 @@ constructor(
 
         // Trigger smooth fly-back whenever the Lockscreen/AOD overlay enters:
         // - If a fresh Home clock snapshot exists, fly from Home clock -> Lockscreen clock.
-        // - Otherwise (user was in an app or on workspace page 2+), expand out from the top-left
-        //   StatusBar clock position -> Lockscreen clock.
-        var returnFromStatusBar by remember { mutableStateOf(false) }
+        // - Otherwise (user was in an app or on workspace page 2+), expand out from the real
+        //   top-left StatusBar R.id.clock via Blur-Bridge -> Lockscreen clock.
         LaunchedEffect(Unit) {
             val fallbackHome = launcherState.launcherSmartspaceState.value
                 ?.takeIf { it.visibleOnScreen && !it.boundsOnScreen.isEmpty }
@@ -203,16 +212,25 @@ constructor(
             returnFromRect = origin.rect
             returnFromStatusBar = origin.fromStatusBar
             returnProgress = 1f
-            animate(
-                initialValue = 1f,
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = RETURN_FLIGHT_MS, easing = FastOutSlowInEasing),
-            ) { v, _ ->
-                returnProgress = v
+            if (origin.fromStatusBar) {
+                PrismClockReturnFlight.setStatusBarClockFlightHidden(true)
             }
-            returnFromRect = null
-            returnFromStatusBar = false
-            returnProgress = 0f
+            try {
+                animate(
+                    initialValue = 1f,
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = RETURN_FLIGHT_MS, easing = FastOutSlowInEasing),
+                ) { v, _ ->
+                    returnProgress = v
+                }
+            } finally {
+                if (origin.fromStatusBar) {
+                    PrismClockReturnFlight.setStatusBarClockFlightHidden(false)
+                }
+                returnFromRect = null
+                returnFromStatusBar = false
+                returnProgress = 0f
+            }
         }
 
         var clockTick by remember { mutableIntStateOf(0) }
@@ -261,6 +279,7 @@ constructor(
             SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date(now))
         }
         val digitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+        val sbPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
         val maskPaint = remember {
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         }
@@ -320,7 +339,13 @@ constructor(
             val location = IntArray(2).also { view.getLocationOnScreen(it) }
             screenOffset = Offset(location[0].toFloat(), location[1].toFloat())
             val a = alpha().coerceIn(0f, 1f)
-            if (a <= 0f) {
+            // When hidden (e.g. PrimaryBouncer fades lockscreenAlpha to 0f), immediately drop
+            // liquid glass AND clear handoff/unlock snapshots so bouncer unlock hands off from
+            // StatusBar (not from a stale hidden lockscreen rect).
+            if (a <= 0.01f) {
+                lastDigits = null
+                lastAlpha = 0f
+                clearLatestSnapshot()
                 PrismGlassSupport.releaseFluidClockGlyphs()
                 return@Canvas
             }
@@ -341,11 +366,93 @@ constructor(
             val basePose = rest.lerp(home, params.followHandFactor * p)
             val retRect = returnFromRect
             val retP = returnProgress
-            val retAlphaScale = if (returnFromStatusBar && retP > 0.001f) {
-                ((1f - retP) / 0.22f).coerceIn(0f, 1f)
-            } else {
-                1f
+
+            // StatusBar -> Lockscreen return flight with Blur-Bridge + per-character alignment.
+            if (returnFromStatusBar && retRect != null && retP > 0.001f && p <= 0.01f) {
+                val sbInfo = PrismClockReturnFlight.getStatusBarClockInfo(context)
+                val restW = FluidDigits.width(time, basePose.textSize)
+                val restH = basePose.textSize * FluidDigits.heightEm(basePose.height)
+                val largeRectF = RectF(
+                    basePose.left,
+                    basePose.top,
+                    basePose.left + restW,
+                    basePose.top + restH,
+                )
+                val sbRectLocal = RectF(
+                    retRect.left - screenOffset.x,
+                    retRect.top - screenOffset.y,
+                    retRect.right - screenOffset.x,
+                    retRect.bottom - screenOffset.y,
+                )
+                val curLeft = largeRectF.left + (sbRectLocal.left - largeRectF.left) * retP
+                val curTop = largeRectF.top + (sbRectLocal.top - largeRectF.top) * retP
+                val curW = (largeRectF.width() + (sbRectLocal.width() - largeRectF.width()) * retP)
+                    .coerceAtLeast(8f)
+                val curH = (largeRectF.height() + (sbRectLocal.height() - largeRectF.height()) * retP)
+                    .coerceAtLeast(8f)
+
+                lastDigits = Rect(
+                    (curLeft + screenOffset.x).roundToInt(),
+                    (curTop + screenOffset.y).roundToInt(),
+                    (curLeft + curW + screenOffset.x).roundToInt(),
+                    (curTop + curH + screenOffset.y).roundToInt(),
+                )
+                lastHeight = basePose.height.roundToInt().coerceIn(1, 1000)
+                lastPose = basePose
+                lastTime = time
+                lastAlpha = a
+                lastTint = tint
+
+                val dateSize = with(density) { (if (large) 17.sp else 14.sp).toPx() }
+                datePaint.textSize = dateSize
+                datePaint.color = WHITE
+                val dateRetFade = ((1f - retP) / 0.45f).coerceIn(0f, 1f)
+                datePaint.alpha = (230 * a * dateRetFade).roundToInt()
+
+                drawIntoCanvas { canvas ->
+                    val native = canvas.nativeCanvas
+                    if (datePaint.alpha > 2) {
+                        native.drawText(
+                            date,
+                            basePose.left + restW / 2f,
+                            basePose.top - with(density) { 10.dp.toPx() },
+                            datePaint,
+                        )
+                    }
+                    PrismClockReturnFlight.drawFluidToStatusBarBridge(
+                        canvas = native,
+                        time = time,
+                        largeRect = largeRectF,
+                        largeStretch = basePose.height,
+                        sbRect = sbRectLocal,
+                        sbInfo = sbInfo,
+                        fluidTint = tint,
+                        pToStatusBar = retP,
+                        overallAlpha = a,
+                        density = density.density,
+                        fluidPaint = digitPaint,
+                        sbPaint = sbPaint,
+                        usePaintBlurMask = true,
+                        renderGlass = if (useGlassGlyphs) {
+                            { gLeft, gTop, gSize, gStretch, gAlpha ->
+                                renderGlyphGlass(
+                                    view,
+                                    surfaceLoc,
+                                    time,
+                                    FluidClockPose(gLeft, gTop, gSize, gStretch),
+                                    gAlpha,
+                                    maskPaint,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        hideGlass = { PrismGlassSupport.releaseFluidClockGlyphs() },
+                    )
+                }
+                return@Canvas
             }
+
             val pose = if (retRect != null && retP > 0.001f && p <= 0.01f) {
                 val retSize = retRect.width() / FluidDigits.width(time, 1f).coerceAtLeast(0.1f)
                 val retHeight = FluidDigits.stretchFor(retRect.height().toFloat(), retSize).coerceIn(1f, 1000f)
@@ -374,9 +481,13 @@ constructor(
             lastHeight = h
             lastPose = pose
             lastTime = time
-            lastAlpha = a * retAlphaScale
+            lastAlpha = a
             lastTint = tint
-            latestSnapshot = Triple(Rect(liveDigits), time, tint)
+            if (a > 0.05f) {
+                recordLatestSnapshot(Rect(liveDigits), time, tint, pose.height)
+            } else {
+                clearLatestSnapshot()
+            }
 
             val dateSize = with(density) { (if (large) 17.sp else 14.sp).toPx() }
             datePaint.textSize = dateSize
@@ -434,7 +545,7 @@ constructor(
     }
 
     override fun handoff(): LockscreenClockFace.Handoff? {
-        if (!isEnabled || handedOff) return null
+        if (!isEnabled || handedOff || lastAlpha <= 0.05f) return null
         val digits = lastDigits ?: return null
         return LockscreenClockFace.Handoff(Rect(digits), lastHeight)
     }
@@ -519,11 +630,39 @@ constructor(
     companion object {
         @Volatile
         private var latestSnapshot: Triple<Rect, String, Int>? = null
+        @Volatile
+        private var latestSnapshotStretch: Float = 0f
+        @Volatile
+        private var latestSnapshotTimeMs: Long = 0L
+
+        private fun recordLatestSnapshot(rect: Rect, time: String, tint: Int, stretch: Float) {
+            latestSnapshot = Triple(rect, time, tint)
+            latestSnapshotStretch = stretch
+            latestSnapshotTimeMs = SystemClock.uptimeMillis()
+        }
+
+        fun clearLatestSnapshot() {
+            latestSnapshot = null
+            latestSnapshotStretch = 0f
+            latestSnapshotTimeMs = 0L
+        }
 
         fun consumeLatestSnapshot(): Triple<Rect, String, Int>? {
-            val snap = latestSnapshot
+            val snap = latestSnapshot ?: return null
+            val age = SystemClock.uptimeMillis() - latestSnapshotTimeMs
             latestSnapshot = null
+            latestSnapshotTimeMs = 0L
+            if (age > LATEST_SNAPSHOT_MAX_AGE_MS) {
+                latestSnapshotStretch = 0f
+                return null
+            }
             return snap
+        }
+
+        fun consumeLatestStretch(): Float {
+            val s = latestSnapshotStretch
+            latestSnapshotStretch = 0f
+            return s
         }
 
         private val LARGE_SIZE = 104.dp
@@ -535,5 +674,6 @@ constructor(
         private const val HANDOFF_TIMEOUT_MS = 180L
         private const val HANDOFF_FADE_MS = 100
         private const val RETURN_FLIGHT_MS = 360
+        private const val LATEST_SNAPSHOT_MAX_AGE_MS = 1500L
     }
 }
