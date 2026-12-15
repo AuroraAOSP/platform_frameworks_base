@@ -25,8 +25,8 @@ import org.json.JSONObject
 
 /**
  * Hot-reloads the Prism liquid-glass optics and ColorOS-style fluid clock parameters when
- * `THEME_CHANGED` is broadcast, and records the Launcher home-clock rectangle published through
- * `CLOCK_SNAPSHOT` so the screen-off fly-back animation knows where the clock was last visible.
+ * `THEME_CHANGED` is broadcast, records the Launcher home-clock rectangle published through
+ * `CLOCK_SNAPSHOT`, and handles StatusBar clock anti-ghosting hide/restore requests from Launcher3.
  */
 @SysUISingleton
 class PrismGlassStartable @Inject constructor(
@@ -83,15 +83,24 @@ class PrismGlassStartable @Inject constructor(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                ACTION_CLOCK_SNAPSHOT -> PrismClockReturnFlight.recordSnapshot(
-                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_LEFT, 0),
-                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_TOP, 0),
-                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_RIGHT, 0),
-                    intent.getIntExtra(PrismClockReturnFlight.EXTRA_BOTTOM, 0),
-                )
+                ACTION_CLOCK_SNAPSHOT -> {
+                    PrismClockReturnFlight.recordSnapshot(
+                        intent.getIntExtra(PrismClockReturnFlight.EXTRA_LEFT, 0),
+                        intent.getIntExtra(PrismClockReturnFlight.EXTRA_TOP, 0),
+                        intent.getIntExtra(PrismClockReturnFlight.EXTRA_RIGHT, 0),
+                        intent.getIntExtra(PrismClockReturnFlight.EXTRA_BOTTOM, 0),
+                    )
+                    PrismClockReturnFlight.broadcastStatusBarClockSnapshot(force = false)
+                }
+                ACTION_SET_STATUSBAR_CLOCK_HIDDEN -> {
+                    val hidden = intent.getBooleanExtra(PrismClockReturnFlight.EXTRA_HIDDEN, false)
+                    val fadeInMs = intent.getLongExtra(PrismClockReturnFlight.EXTRA_FADE_IN_MS, 0L)
+                    PrismClockReturnFlight.setStatusBarClockFlightHidden(hidden, fadeInMs)
+                }
                 else -> {
                     PrismGlassConfig.reload()
                     PrismFluidClockConfig.reload()
+                    PrismClockReturnFlight.broadcastStatusBarClockSnapshot(force = true)
                 }
             }
         }
@@ -100,9 +109,13 @@ class PrismGlassStartable @Inject constructor(
     override fun start() {
         PrismGlassConfig.appContext = context
         PrismGlassConfig.reload()
+        PrismClockReturnFlight.init(context)
         broadcastDispatcher.registerReceiver(
             receiver,
-            IntentFilter(ACTION_THEME_CHANGED).apply { addAction(ACTION_CLOCK_SNAPSHOT) },
+            IntentFilter(ACTION_THEME_CHANGED).apply {
+                addAction(ACTION_CLOCK_SNAPSHOT)
+                addAction(ACTION_SET_STATUSBAR_CLOCK_HIDDEN)
+            },
         )
         context.registerReceiver(
             controlReceiver,
@@ -141,6 +154,8 @@ class PrismGlassStartable @Inject constructor(
         private const val TAG = "PrismGlassStartable"
         private const val ACTION_THEME_CHANGED = "org.prismengine.action.THEME_CHANGED"
         private const val ACTION_CLOCK_SNAPSHOT = PrismClockReturnFlight.ACTION_CLOCK_SNAPSHOT
+        private const val ACTION_SET_STATUSBAR_CLOCK_HIDDEN =
+            PrismClockReturnFlight.ACTION_SET_STATUSBAR_CLOCK_HIDDEN
         private const val ACTION_SET_PRISM_GLASS = "org.auroraaosp.action.SET_PRISM_GLASS"
         private const val ACTION_SET_CLOCK_GLASS = "org.auroraaosp.action.SET_CLOCK_GLASS"
         private const val EXTRA_GLASS_JSON = "json"
