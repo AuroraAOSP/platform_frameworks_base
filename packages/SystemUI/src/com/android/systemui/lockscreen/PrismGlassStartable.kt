@@ -111,11 +111,13 @@ class PrismGlassStartable @Inject constructor(
         PrismGlassConfig.reload()
         PrismClockReturnFlight.init(context)
         broadcastDispatcher.registerReceiver(
-            receiver,
-            IntentFilter(ACTION_THEME_CHANGED).apply {
+            receiver = receiver,
+            filter = IntentFilter(ACTION_THEME_CHANGED).apply {
                 addAction(ACTION_CLOCK_SNAPSHOT)
                 addAction(ACTION_SET_STATUSBAR_CLOCK_HIDDEN)
             },
+            user = UserHandle.ALL,
+            flags = Context.RECEIVER_EXPORTED,
         )
         context.registerReceiver(
             controlReceiver,
