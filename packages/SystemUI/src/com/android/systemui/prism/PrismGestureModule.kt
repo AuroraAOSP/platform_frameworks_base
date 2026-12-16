@@ -17,12 +17,13 @@
 package com.android.systemui.prism
 
 import com.android.systemui.CoreStartable
+import com.android.systemui.aurora.lockscreen.AuroraLockscreenModule
 import dagger.Binds
 import dagger.Module
 import dagger.multibindings.ClassKey
 import dagger.multibindings.IntoMap
 
-@Module
+@Module(includes = [AuroraLockscreenModule::class])
 abstract class PrismGestureModule {
     @Binds
     @IntoMap
