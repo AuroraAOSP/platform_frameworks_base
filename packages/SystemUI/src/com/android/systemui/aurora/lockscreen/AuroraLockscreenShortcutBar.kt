@@ -10,10 +10,12 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.android.systemui.plugins.ActivityStarter
@@ -22,8 +24,11 @@ import com.android.systemui.plugins.ActivityStarter
  * Bottom-left & bottom-right corner shortcut extension bar driven by
  * `aurora_ls_shortcut_left` and `aurora_ls_shortcut_right`.
  *
- * When a side is set to `"none"`, that corner stays hidden (`View.GONE`) so stock Keyguard
- * affordances remain unobstructed. Automatically hides on AOD/Doze and unlock.
+ * - Respects navigation bar / gesture bar bottom safe-area insets.
+ * - Highlights stateful toggles (torch, DND, mute) in sync with system state.
+ * - Uses multi-intent fallback chains so actions resolve cleanly across AOSP/VoltageOS bases.
+ * - When a side is set to `"none"`, that corner stays `View.GONE` so stock Keyguard affordances
+ *   remain unobstructed. Automatically hides on AOD/Doze and unlock.
  */
 class AuroraLockscreenShortcutBar(
     context: Context,
@@ -34,6 +39,7 @@ class AuroraLockscreenShortcutBar(
     private var dozing: Boolean = false
     private var torchOn: Boolean = false
     private var torchCameraId: String? = null
+    private var navBottomInsetPx: Int = 0
 
     private val leftButton: TextView
     private val rightButton: TextView
@@ -43,7 +49,7 @@ class AuroraLockscreenShortcutBar(
         clipToPadding = false
         val sizePx = dp(48)
         val marginH = dp(24)
-        val marginB = dp(28)
+        val marginB = dp(24)
 
         leftButton = createCornerButton().also { btn ->
             addView(
@@ -65,6 +71,14 @@ class AuroraLockscreenShortcutBar(
                 },
             )
         }
+        setOnApplyWindowInsetsListener { _, insets ->
+            val bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            if (bottom != navBottomInsetPx) {
+                navBottomInsetPx = bottom
+                updateButtonBottomMargins()
+            }
+            insets
+        }
         resolveTorchCamera()
     }
 
@@ -77,6 +91,32 @@ class AuroraLockscreenShortcutBar(
         if (dozing == isDozing) return
         dozing = isDozing
         visibility = if (dozing) View.GONE else computeVisible()
+    }
+
+    fun updateTorchState(enabled: Boolean) {
+        if (torchOn == enabled) return
+        torchOn = enabled
+        if (config.shortcutLeft == "flashlight" || config.shortcutRight == "flashlight") {
+            bindButtons()
+        }
+    }
+
+    fun refreshToggleVisuals() {
+        if (visibility == View.VISIBLE) {
+            bindButtons()
+        }
+    }
+
+    private fun updateButtonBottomMargins() {
+        val marginB = navBottomInsetPx + dp(18)
+        (leftButton.layoutParams as? LayoutParams)?.let { lp ->
+            lp.bottomMargin = marginB
+            leftButton.layoutParams = lp
+        }
+        (rightButton.layoutParams as? LayoutParams)?.let { lp ->
+            lp.bottomMargin = marginB
+            rightButton.layoutParams = lp
+        }
     }
 
     private fun computeVisible(): Int {
@@ -98,9 +138,39 @@ class AuroraLockscreenShortcutBar(
         }
         button.visibility = View.VISIBLE
         button.text = glyphFor(actionId)
+        styleButton(button, isActionActive(actionId))
         button.setOnClickListener {
             button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             executeShortcut(actionId)
+        }
+    }
+
+    private fun isActionActive(actionId: String): Boolean = when (actionId) {
+        "flashlight" -> torchOn
+        "mute" -> runCatching {
+            val am = context.getSystemService(AudioManager::class.java)
+            am != null && am.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        }.getOrDefault(false)
+        "dnd" -> runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm != null && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+        }.getOrDefault(false)
+        else -> false
+    }
+
+    private fun styleButton(button: TextView, active: Boolean) {
+        val accent = AuroraLockscreenKeys.readPrismPrimaryColor(context)
+            ?: runCatching { context.getColor(android.R.color.system_accent1_200) }
+                .getOrDefault(AuroraLockscreenKeys.DEFAULT_EDGE_LIGHT_CUSTOM_COLOR)
+        button.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (active) {
+                setColor(Color.argb(115, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke(dp(1), Color.argb(225, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            } else {
+                setColor(Color.argb(56, 255, 255, 255))
+                setStroke(dp(1), Color.argb(96, 255, 255, 255))
+            }
         }
     }
 
@@ -115,6 +185,7 @@ class AuroraLockscreenShortcutBar(
                     AudioManager.RINGER_MODE_NORMAL
                 }
                 runCatching { am.ringerMode = next }
+                bindButtons()
             }
             "dnd" -> {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -125,22 +196,41 @@ class AuroraLockscreenShortcutBar(
                         else NotificationManager.INTERRUPTION_FILTER_PRIORITY,
                     )
                 }
+                bindButtons()
             }
-            "camera" -> launchDismissingKeyguard(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-            "qr_scanner" -> launchDismissingKeyguard(Intent("android.intent.action.VIEW_QR_CODE"))
-            "wallet" -> launchDismissingKeyguard(Intent("android.intent.action.VIEW_WALLET"))
-            "notes" -> launchDismissingKeyguard(Intent(Intent.ACTION_CREATE_NOTE))
-            "calculator" -> launchDismissingKeyguard(
+            "camera" -> launchFirstResolvable(
+                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE),
+            )
+            "qr_scanner" -> launchFirstResolvable(
+                Intent("android.intent.action.VIEW_QR_CODE"),
+                Intent("com.android.systemui.action.QR_CODE_SCANNER"),
+                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+            )
+            "wallet" -> launchFirstResolvable(
+                Intent("android.intent.action.VIEW_WALLET"),
+                Intent("android.nfc.cardemulation.action.ACTION_CHANGE_DEFAULT"),
+                Intent(Settings.ACTION_NFC_PAYMENT_SETTINGS),
+            )
+            "notes" -> launchFirstResolvable(
+                Intent(Intent.ACTION_CREATE_NOTE),
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_EMAIL),
+            )
+            "calculator" -> launchFirstResolvable(
                 Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR),
             )
             else -> Unit
         }
     }
 
-    private fun launchDismissingKeyguard(intent: Intent) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    private fun launchFirstResolvable(vararg intents: Intent) {
+        val pm = context.packageManager
+        val chosen = intents.firstOrNull { candidate ->
+            runCatching { candidate.resolveActivity(pm) != null }.getOrDefault(false)
+        } ?: intents.firstOrNull() ?: return
+        chosen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         runCatching {
-            activityStarter.postStartActivityDismissingKeyguard(intent, 0)
+            activityStarter.postStartActivityDismissingKeyguard(chosen, 0)
         }
     }
 
@@ -164,6 +254,7 @@ class AuroraLockscreenShortcutBar(
         runCatching {
             cm.setTorchMode(id, next)
             torchOn = next
+            bindButtons()
         }
     }
 
@@ -171,11 +262,6 @@ class AuroraLockscreenShortcutBar(
         gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         setTextColor(Color.argb(242, 255, 255, 255))
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.argb(56, 255, 255, 255))
-            setStroke(dp(1), Color.argb(96, 255, 255, 255))
-        }
         elevation = dp(2).toFloat()
         isClickable = true
         isFocusable = false
