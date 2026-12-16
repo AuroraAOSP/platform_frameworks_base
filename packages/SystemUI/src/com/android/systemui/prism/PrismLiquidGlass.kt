@@ -824,6 +824,8 @@ internal object PrismWallpaperBackdropCache {
 internal class PrismClockGlyphGlass {
     private var attachedView: View? = null
     private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var pendingAttachView: View? = null
+    private var pendingAttachListener: View.OnAttachStateChangeListener? = null
     private var parent: SurfaceControl? = null
     private var glyphLayer: SurfaceControl? = null
     private var glyphSurface: Surface? = null
@@ -843,30 +845,57 @@ internal class PrismClockGlyphGlass {
     private val giveUp: Boolean
         get() = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES
 
+    private fun clearPendingAttach() {
+        val v = pendingAttachView
+        val l = pendingAttachListener
+        pendingAttachView = null
+        pendingAttachListener = null
+        if (v != null && l != null) {
+            v.removeOnAttachStateChangeListener(l)
+        }
+    }
+
     fun renderView(clockView: View, forceRebuildSdf: Boolean = false) {
         val params = PrismGlassConfig.paramsForLockClock()
         if (params == null || !PrismGlassSupport.isClockGlassSettingEnabled(clockView.context)) {
+            clearPendingAttach()
             hideLayerOnly()
             return
         }
         if (!clockView.isAttachedToWindow) {
             hideLayerOnly()
-            clockView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) {
-                    v.removeOnAttachStateChangeListener(this)
-                    renderView(v, forceRebuildSdf = true)
+            if (pendingAttachView !== clockView) {
+                clearPendingAttach()
+                val listener = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        clearPendingAttach()
+                        renderView(v, forceRebuildSdf = true)
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        clearPendingAttach()
+                    }
                 }
-                override fun onViewDetachedFromWindow(v: View) {
-                    v.removeOnAttachStateChangeListener(this)
-                }
-            })
+                pendingAttachView = clockView
+                pendingAttachListener = listener
+                clockView.addOnAttachStateChangeListener(listener)
+            }
             return
         }
+        clearPendingAttach()
         if (giveUp) {
             hideLayerOnly()
             return
         }
         if (attachedView !== clockView) {
+            val prevView = attachedView
+            val prevListener = preDrawListener
+            if (prevView != null && prevListener != null) {
+                runCatching {
+                    if (prevView.viewTreeObserver.isAlive) {
+                        prevView.viewTreeObserver.removeOnPreDrawListener(prevListener)
+                    }
+                }
+            }
             hideLayerOnly()
             attachedView = clockView
             val listener = ViewTreeObserver.OnPreDrawListener {
@@ -950,6 +979,7 @@ internal class PrismClockGlyphGlass {
     fun hideForDoze() = hideLayerOnly()
 
     fun release() {
+        clearPendingAttach()
         val view = attachedView
         val listener = preDrawListener
         if (view != null && listener != null) {

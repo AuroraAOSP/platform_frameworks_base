@@ -394,7 +394,12 @@ internal object PrismWindowRegionGlass {
                 override fun onViewAttachedToWindow(v: View) {
                     val p = paramsProvider()
                     if (p != null) syncWindow(v, p)
-                    runCatching { v.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                    runCatching {
+                        if (v.viewTreeObserver.isAlive) {
+                            v.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                            v.viewTreeObserver.addOnPreDrawListener(preDraw)
+                        }
+                    }
                 }
 
                 override fun onViewDetachedFromWindow(v: View) {
@@ -403,13 +408,19 @@ internal object PrismWindowRegionGlass {
                             v.viewTreeObserver.removeOnPreDrawListener(preDraw)
                         }
                     }
+                    v.removeOnAttachStateChangeListener(this)
                     synchronized(autoSyncHolders) { autoSyncHolders.remove(v) }
                 }
             }
             autoSyncHolders[hostView] = AutoSyncHolder(preDraw, attach)
             hostView.addOnAttachStateChangeListener(attach)
             if (hostView.isAttachedToWindow) {
-                runCatching { hostView.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                runCatching {
+                    if (hostView.viewTreeObserver.isAlive) {
+                        hostView.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                        hostView.viewTreeObserver.addOnPreDrawListener(preDraw)
+                    }
+                }
                 val p = paramsProvider()
                 if (p != null) syncWindow(hostView, p)
             }
@@ -932,7 +943,12 @@ object PrismNotificationGlass {
                 }
                 val l = object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {
-                        runCatching { v.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                        runCatching {
+                            if (v.viewTreeObserver.isAlive) {
+                                v.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                                v.viewTreeObserver.addOnPreDrawListener(preDraw)
+                            }
+                        }
                     }
                     override fun onViewDetachedFromWindow(v: View) {
                         runCatching {
@@ -949,7 +965,12 @@ object PrismNotificationGlass {
                 h.preDrawListener = preDraw
                 view.addOnAttachStateChangeListener(l)
                 if (view.isAttachedToWindow) {
-                    runCatching { view.viewTreeObserver.addOnPreDrawListener(preDraw) }
+                    runCatching {
+                        if (view.viewTreeObserver.isAlive) {
+                            view.viewTreeObserver.removeOnPreDrawListener(preDraw)
+                            view.viewTreeObserver.addOnPreDrawListener(preDraw)
+                        }
+                    }
                 }
                 h
             }
@@ -1017,7 +1038,7 @@ object PrismNotificationGlass {
 
     @JvmStatic
     fun hideCardGlass(view: View) {
-        ensureHolder(view).hide()
+        synchronized(cardHolders) { cardHolders[view] }?.hide()
     }
 
     @JvmStatic

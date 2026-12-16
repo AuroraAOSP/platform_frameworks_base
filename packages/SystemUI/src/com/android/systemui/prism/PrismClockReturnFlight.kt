@@ -204,6 +204,9 @@ object PrismClockReturnFlight {
             ctx.sendBroadcast(
                 Intent(ACTION_STATUS_BAR_CLOCK_SNAPSHOT)
                     .setPackage(LAUNCHER_PACKAGE)
+                    .addFlags(
+                        Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND,
+                    )
                     .putExtra(EXTRA_LEFT, info.rect.left)
                     .putExtra(EXTRA_TOP, info.rect.top)
                     .putExtra(EXTRA_RIGHT, info.rect.right)
