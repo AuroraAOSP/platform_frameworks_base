@@ -34,6 +34,7 @@ class AuroraEdgeLightOverlay(
     }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
     }
     private val boundsRect = RectF()
 
@@ -122,6 +123,29 @@ class AuroraEdgeLightOverlay(
         val cSoft = withAlpha(activeColor, softAlpha)
 
         strokePaint.strokeWidth = strokePx
+        glowPaint.strokeWidth = strokePx * 2.2f
+        glowPaint.color = withAlpha(activeColor, (64 * alphaScale).toInt().coerceIn(0, 255))
+
+        if (config.edgeLightStyle == "neon_arc") {
+            val arcTop = height * 0.14f
+            val arcBottom = height * 0.86f
+            strokePaint.shader = LinearGradient(
+                0f,
+                arcTop,
+                0f,
+                arcBottom,
+                intArrayOf(Color.TRANSPARENT, cPrimary, cPrimary, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.25f, 0.75f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            // Left and right glowing neon arcs
+            canvas.drawLine(inset, arcTop, inset, arcBottom, glowPaint)
+            canvas.drawLine(width - inset, arcTop, width - inset, arcBottom, glowPaint)
+            canvas.drawLine(inset, arcTop, inset, arcBottom, strokePaint)
+            canvas.drawLine(width - inset, arcTop, width - inset, arcBottom, strokePaint)
+            return
+        }
+
         strokePaint.shader = when (config.edgeLightStyle) {
             "prism_ribbon" -> SweepGradient(
                 width * 0.5f,
@@ -155,8 +179,6 @@ class AuroraEdgeLightOverlay(
         }
 
         // Outer soft halo pass
-        glowPaint.strokeWidth = strokePx * 2.2f
-        glowPaint.color = withAlpha(activeColor, (64 * alphaScale).toInt().coerceIn(0, 255))
         canvas.drawRoundRect(boundsRect, cornerPx, cornerPx, glowPaint)
 
         // Crisp core edge pass
